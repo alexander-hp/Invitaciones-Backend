@@ -8,6 +8,7 @@ const EventMember = require('../models/EventMember');
 const User = require('../models/User');
 const asyncHandler = require('../utils/asyncHandler');
 const { logEventActivity } = require('../services/eventLogService');
+const { requireEventAccess } = require('../utils/eventAccess');
 const emailService = require('../services/emailService');
 const env = require('../config/env');
 
@@ -534,6 +535,7 @@ async function primaryInvitationForEvent(eventId, owner) {
 }
 
 function personalizedPublicUrl(invitation, guest) {
+  if (!invitation?.slug) return '';
   const baseUrl = `${env.publicBaseUrl}/i/${invitation.slug}`;
   return guest.invitationToken ? `${baseUrl}?t=${encodeURIComponent(guest.invitationToken)}` : baseUrl;
 }
@@ -562,31 +564,42 @@ exports.sendEmailBulk = asyncHandler(async (req, res) => {
     error.statusCode = 501;
     throw error;
   }
-  const event = await Event.findOne({ _id: req.params.eventId, owner: req.user._id });
-  if (!event) {
-    const error = new Error('Evento no encontrado');
-    error.statusCode = 404;
-    throw error;
-  }
-  const invitation = await primaryInvitationForEvent(event._id, req.user._id);
-  if (!invitation) {
+  const { event: accessedEvent } = await requireEventAccess({
+    eventId: req.params.eventId,
+    user: req.user,
+    permission: 'manage_guests'
+  });
+  const event = await Event.findById(accessedEvent._id).populate('venue') || accessedEvent;
+
+  const type = req.validated.body.messageType || 'invitation';
+  const messageBody = req.validated.body.messageBody;
+  const externalUrl = req.validated.body.externalUrl;
+  const externalLinkLabel = req.validated.body.externalLinkLabel;
+  const customSubject = req.validated.body.customSubject;
+  const attachPass = req.validated.body.attachPass === true;
+
+  const invitation = await primaryInvitationForEvent(event._id, event.owner);
+  if (!invitation && type !== 'external_link') {
     const error = new Error('Crea una invitacion antes de enviar email');
     error.statusCode = 400;
     throw error;
   }
 
-  const query = { owner: req.user._id, event: event._id, email: { $exists: true, $ne: '' } };
+  const query = { owner: event.owner, event: event._id, email: { $exists: true, $ne: '' } };
   if (req.validated.body.guestIds?.length) query._id = { $in: req.validated.body.guestIds };
   const guests = await Guest.find(query).sort('name').limit(200);
-  const type = req.validated.body.messageType || 'invitation';
-  const messageBody = req.validated.body.messageBody;
-  const attachPass = req.validated.body.attachPass;
   const results = [];
 
   for (const guest of guests) {
     try {
+      if (!guest.invitationToken) {
+        guest.invitationToken = crypto.randomBytes(16).toString('hex');
+      }
+      if (!guest.accessPin) {
+        guest.accessPin = String(Math.floor(1000 + Math.random() * 9000));
+      }
       let attachments;
-      if (attachPass) {
+      if (attachPass && type !== 'external_link') {
         const passImageService = require('../services/passImageService');
         const passData = passImageService.generatePassDataForGuest({ guest, event, invitation });
         const passHtml = passImageService.generateGuestPassHtml(passData);
@@ -605,6 +618,9 @@ exports.sendEmailBulk = asyncHandler(async (req, res) => {
         publicUrl: personalizedPublicUrl(invitation, guest),
         type,
         messageBody,
+        externalUrl,
+        externalLinkLabel,
+        customSubject,
         attachments
       });
       markEmailResult(guest, { type, status: 'sent' });

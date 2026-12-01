@@ -34,7 +34,7 @@ const guestSchema = new mongoose.Schema({
   checkedInAt: Date,
   status: { type: String, enum: ['pending', 'confirmed', 'declined'], default: 'pending' },
   communicationStatus: { type: String, enum: ['pending', 'sent', 'delivered', 'read', 'opened', 'failed', 'confirmed'], default: 'pending' },
-  lastMessageType: { type: String, enum: ['invitation', 'reminder', 'event_reminder', 'location_change', 'thanks'] },
+  lastMessageType: { type: String, enum: ['invitation', 'reminder', 'event_reminder', 'location_change', 'thanks', 'external_link'] },
   lastMessageChannel: { type: String, enum: ['whatsapp', 'email'] },
   lastMessageSentAt: Date,
   lastMessageError: { type: String, trim: true }

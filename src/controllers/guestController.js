@@ -454,8 +454,11 @@ exports.whatsappPassImage = asyncHandler(async (req, res) => {
 exports.sendWhatsApp = asyncHandler(async (req, res) => {
   const { guest, event, ownerPlanUser } = await requireGuestAccess(req.params.id, req.user);
   assertEffectivePlanFeature(ownerPlanUser, event, 'whatsappMessaging', 'El envio de WhatsApp requiere Evento Individual o Pro');
+  const type = req.validated.body.messageType;
+  const externalUrl = req.validated.body.externalUrl;
+  const externalLinkLabel = req.validated.body.externalLinkLabel;
   const invitation = await primaryInvitationForEvent(event._id, event.owner);
-  if (!invitation && event.mode !== 'external_dashboard') {
+  if (!invitation && event.mode !== 'external_dashboard' && type !== 'external_link') {
     const error = new Error('Crea una invitacion antes de enviar WhatsApp');
     error.statusCode = 400;
     throw error;
@@ -464,7 +467,6 @@ exports.sendWhatsApp = asyncHandler(async (req, res) => {
   const EventModel = require('../models/Event');
   const fullEvent = await EventModel.findById(event._id || guest.event).populate('venue') || event;
 
-  const type = req.validated.body.messageType;
   await ensureGuestSecrets(guest);
   const attachPass = req.validated.body.attachPass === true;
   validatePassAttachment({ attachPass, media: req.validated.body.media });
@@ -480,6 +482,8 @@ exports.sendWhatsApp = asyncHandler(async (req, res) => {
     type,
     text: req.validated.body.text,
     messageBody: req.validated.body.messageBody,
+    externalUrl,
+    externalLinkLabel,
     media
   });
   applyWhatsAppGuestStatus(guest, { status: result.status, type });
@@ -505,8 +509,13 @@ exports.sendEmail = asyncHandler(async (req, res) => {
     error.statusCode = 400;
     throw error;
   }
+  const type = req.validated.body.messageType || 'invitation';
+  const externalUrl = req.validated.body.externalUrl;
+  const externalLinkLabel = req.validated.body.externalLinkLabel;
+  const customSubject = req.validated.body.customSubject;
+  const attachPass = req.validated.body.attachPass === true;
   const invitation = await primaryInvitationForEvent(event._id, event.owner);
-  if (!invitation) {
+  if (!invitation && type !== 'external_link') {
     const error = new Error('Crea una invitacion antes de enviar email');
     error.statusCode = 400;
     throw error;
@@ -515,17 +524,31 @@ exports.sendEmail = asyncHandler(async (req, res) => {
   const EventModel = require('../models/Event');
   const fullEvent = await EventModel.findById(event._id || guest.event).populate('venue') || event;
 
-  const type = req.validated.body.messageType || 'invitation';
   await ensureGuestSecrets(guest);
   try {
+    let attachments;
+    if (attachPass && type !== 'external_link') {
+      const passData = passImageService.generatePassDataForGuest({ guest, event: fullEvent, invitation });
+      const passHtml = passImageService.generateGuestPassHtml(passData);
+      const passBase64 = await passImageService.generatePassImageBase64(passHtml);
+      attachments = [{
+        filename: `pase_${guest.name.replace(/\s+/g, '_')}.png`,
+        content: Buffer.from(passBase64, 'base64'),
+        contentType: 'image/png'
+      }];
+    }
     await emailService.sendGuestInvitationEmail({
       to: guest.email,
       guest,
       event: fullEvent,
       invitation,
-      publicUrl: personalizedPublicUrl(invitation, guest),
+      publicUrl: invitation ? personalizedPublicUrl(invitation, guest) : '',
       type,
-      messageBody: req.validated.body.messageBody
+      messageBody: req.validated.body.messageBody,
+      externalUrl,
+      externalLinkLabel,
+      customSubject,
+      attachments
     });
     applyEmailGuestStatus(guest, { status: 'sent', type });
     await guest.save();
@@ -556,24 +579,31 @@ exports.sendWhatsAppBulk = asyncHandler(async (req, res) => {
   }
   const { event, ownerPlanUser } = await requireGuestEventAccess(req.params.eventId, req.user);
   assertEffectivePlanFeature(ownerPlanUser, event, 'whatsappBulk', 'El envio masivo por WhatsApp requiere plan Pro');
+  const type = req.validated.body.messageType;
+  const externalUrl = req.validated.body.externalUrl;
+  const externalLinkLabel = req.validated.body.externalLinkLabel;
   const invitation = await primaryInvitationForEvent(event._id, event.owner);
-  if (!invitation && event.mode !== 'external_dashboard') {
+  if (!invitation && event.mode !== 'external_dashboard' && type !== 'external_link') {
     const error = new Error('Crea una invitacion antes de enviar WhatsApp');
     error.statusCode = 400;
     throw error;
   }
 
+  const EventModel = require('../models/Event');
+  const fullEvent = await EventModel.findById(event._id).populate('venue') || event;
+
   const filters = buildGuestFilters(req.validated.body.filters || {});
   const query = { owner: event.owner, event: event._id, phone: { $exists: true, $ne: '' }, ...filters };
   if (req.validated.body.guestIds?.length) query._id = { $in: req.validated.body.guestIds };
   const guests = await Guest.find(query).sort('name').limit(200);
-  const type = req.validated.body.messageType;
   const messageBody = req.validated.body.messageBody;
   const media = req.validated.body.media;
   const attachPass = req.validated.body.attachPass === true;
   validatePassAttachment({ attachPass, media });
-  if (messageBody && whatsappService.activeProvider() === 'meta') {
-    const error = new Error('Meta solo permite el texto de la plantilla aprobada. Quita el texto personalizado o usa OpenWA.');
+  if ((messageBody || type === 'external_link') && whatsappService.activeProvider() === 'meta') {
+    const error = new Error(type === 'external_link'
+      ? 'Meta solo permite plantillas aprobadas. Usa OpenWA o envío por correo para compartir enlaces externos.'
+      : 'Meta solo permite el texto de la plantilla aprobada. Quita el texto personalizado o usa OpenWA.');
     error.statusCode = 400;
     throw error;
   }
@@ -592,10 +622,21 @@ exports.sendWhatsAppBulk = asyncHandler(async (req, res) => {
 
   for (const guest of guests) {
     try {
+      await ensureGuestSecrets(guest);
       const guestMedia = attachPass
-        ? buildGuestPassWhatsAppMedia({ guest, event, invitation })
+        ? buildGuestPassWhatsAppMedia({ guest, event: fullEvent, invitation })
         : media;
-      const result = await whatsappService.sendMessage({ owner: event.owner, guest, event, invitation, type, messageBody, media: guestMedia });
+      const result = await whatsappService.sendMessage({
+        owner: event.owner,
+        guest,
+        event: fullEvent,
+        invitation,
+        type,
+        messageBody,
+        externalUrl,
+        externalLinkLabel,
+        media: guestMedia
+      });
       applyWhatsAppGuestStatus(guest, { status: result.status, type });
       await guest.save();
       results.push({ guest: guest._id, status: result.status, provider: result.provider, log: result.log._id });

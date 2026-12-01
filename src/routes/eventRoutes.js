@@ -28,11 +28,17 @@ const musicSettingsBody = z.object({
 }).strict().refine((settings) => settings.endSeconds === undefined || settings.startSeconds === undefined || settings.endSeconds > settings.startSeconds, 'El final debe ser mayor al inicio');
 const messageTypeBody = z.object({
   confirm: z.boolean().optional(),
-  messageType: z.enum(['invitation', 'reminder', 'event_reminder', 'location_change', 'thanks']).optional(),
+  messageType: z.enum(['invitation', 'reminder', 'event_reminder', 'location_change', 'thanks', 'external_link']).optional(),
   messageBody: z.string().trim().min(1).max(2000).optional(),
+  externalUrl: z.string().trim().url('Ingresa una URL externa válida (http:// o https://)').max(2000).optional(),
+  externalLinkLabel: z.string().trim().max(120).optional(),
+  customSubject: z.string().trim().max(200).optional(),
   guestIds: z.array(z.string().min(12)).max(200).optional(),
   attachPass: z.boolean().optional()
-}).strict();
+}).strict().refine(
+  (body) => body.messageType !== 'external_link' || Boolean(body.externalUrl),
+  { message: 'Ingresa una URL externa válida para enviar un enlace externo', path: ['externalUrl'] }
+);
 const eventBody = z.object({
   mode: z.enum(['invitation', 'external_dashboard']).optional(),
   externalSiteUrl: z.string().url().optional().or(z.literal('')),

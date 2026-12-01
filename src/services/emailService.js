@@ -1,6 +1,6 @@
 const nodemailer = require('nodemailer');
 const env = require('../config/env');
-const { customMessageRows } = require('./guestMessageBody');
+const { customMessageRows, replaceGuestPlaceholders, resolveActivePin } = require('./guestMessageBody');
 
 function isEmailConfigured() {
   return Boolean((env.smtpHost || env.smtpService) && env.emailFrom);
@@ -352,33 +352,39 @@ function eventLocationText(event) {
   return [event?.venue?.name, event?.venue?.address].filter(Boolean).join(' - ');
 }
 
-function messageSubject(type, event) {
+function messageSubject(type, event, customSubject, externalLinkLabel) {
+  if (customSubject?.trim()) return customSubject.trim();
   const title = event?.title || 'Invitación';
   if (type === 'pass') return `🎟️ Tu Pase de Acceso VIP - ${title}`;
   if (type === 'reminder') return `💌 Recordatorio RSVP - ${title}`;
   if (type === 'event_reminder') return `🎉 Recordatorio del evento - ${title}`;
   if (type === 'location_change') return `📍 Actualización de ubicación - ${title}`;
   if (type === 'thanks') return `❤️ Gracias por confirmar - ${title}`;
+  if (type === 'external_link') return `🔗 ${externalLinkLabel?.trim() || 'Enlace compartido'} - ${title}`;
   return `✨ Estás invitado a ${title}`;
 }
 
-function buildGuestMessage({ guest, event, invitation, publicUrl, type = 'invitation', messageBody }) {
-  const customRows = customMessageRows({ guest, messageBody, links: [publicUrl] });
+function buildGuestMessage({ guest, event, invitation, publicUrl, type = 'invitation', messageBody, externalUrl, externalLinkLabel }) {
+  const isExternalLink = type === 'external_link';
+  const activePin = isExternalLink ? '' : resolveActivePin(invitation, guest);
+  const formattedExternalLink = externalUrl
+    ? (externalLinkLabel?.trim() ? `${externalLinkLabel.trim()}: ${externalUrl}` : externalUrl)
+    : '';
+  const links = isExternalLink
+    ? [formattedExternalLink || publicUrl].filter(Boolean)
+    : [publicUrl].filter(Boolean);
+  const customRows = customMessageRows({ guest, messageBody, links, activePin, externalUrl: externalUrl || '' });
   if (customRows) return customRows;
   const eventTitle = event?.title || invitation?.content?.headline || 'nuestro evento';
   const date = eventDateText(event);
   const location = eventLocationText(event);
   const greeting = `Hola ${guest.name},`;
-  const accessScreen = {
-    ...(invitation?.publishedContent?.visualDesign?.accessScreen || {}),
-    ...(invitation?.publishedContent?.accessScreen || {}),
-    ...(invitation?.content?.visualDesign?.accessScreen || {}),
-    ...(invitation?.content?.visualDesignDraft?.accessScreen || {}),
-    ...(invitation?.content?.accessScreen || {})
-  };
-  const activePin = accessScreen.requirePin ? (accessScreen.pinMode === 'event' ? accessScreen.eventPin : guest.accessPin) : '';
   const pinLine = activePin ? `🔑 Tu NIP de acceso: ${activePin}` : '';
   const rowsByType = {
+    external_link: [
+      `${greeting} te compartimos el siguiente enlace de ${eventTitle}:`,
+      formattedExternalLink || publicUrl
+    ],
     pass: [
       `${greeting} aquí tienes tu pase de entrada VIP para ${eventTitle}.`,
       guest.tableName ? `Mesa: ${guest.tableName}` : '',
@@ -431,25 +437,18 @@ function buildGuestMessage({ guest, event, invitation, publicUrl, type = 'invita
   return (rowsByType[type] || rowsByType.invitation).filter(Boolean);
 }
 
-function buildGuestEmailHtml({ guest, event, invitation, publicUrl, type = 'invitation', messageBody: customBody }) {
+function buildGuestEmailHtml({ guest, event, invitation, publicUrl, type = 'invitation', messageBody: customBody, externalUrl, externalLinkLabel }) {
+  const isExternalLink = type === 'external_link';
   const eventTitle = escapeHtml(event?.title || invitation?.content?.headline || 'Nuestro Evento Especial');
   const guestName = escapeHtml(guest?.name || 'Invitado');
   const dateStr = escapeHtml(eventDateText(event));
   const locationStr = escapeHtml(eventLocationText(event));
-  const htmlPublicUrl = escapeHtml(publicUrl);
+  const targetUrl = (isExternalLink && externalUrl) ? externalUrl : publicUrl;
+  const htmlPublicUrl = escapeHtml(targetUrl || '');
   const tableStr = escapeHtml(guest?.tableName || '');
   const seatStr = escapeHtml(guest?.seatLabel || '');
   const companionsCount = (guest?.allowedCompanions || 0) + 1;
-  const accessScreen = {
-    ...(invitation?.publishedContent?.visualDesign?.accessScreen || {}),
-    ...(invitation?.publishedContent?.accessScreen || {}),
-    ...(invitation?.content?.visualDesign?.accessScreen || {}),
-    ...(invitation?.content?.visualDesignDraft?.accessScreen || {}),
-    ...(invitation?.content?.accessScreen || {})
-  };
-  const pinVal = (accessScreen.requirePin && accessScreen.pinMode === 'event' && accessScreen.eventPin)
-    ? accessScreen.eventPin
-    : (accessScreen.requirePin ? guest?.accessPin : '');
+  const pinVal = resolveActivePin(invitation, guest);
   const pinStr = pinVal ? escapeHtml(pinVal) : '';
   const qrCodeVal = guest?.checkInCode || guest?.qrCode || guest?.invitationToken || guest?._id || '';
   const qrImgUrl = qrCodeVal ? `https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(qrCodeVal)}` : '';
@@ -458,7 +457,11 @@ function buildGuestEmailHtml({ guest, event, invitation, publicUrl, type = 'invi
   let ctaText = '✉️ Ver Mi Invitación Digital';
   let messageBody = `Te enviamos tu invitación digital para <strong>${eventTitle}</strong>. Nos dará muchísimo gusto contar con tu presencia en este día tan especial.`;
 
-  if (type === 'pass') {
+  if (type === 'external_link') {
+    badgeText = '🔗 ENLACE COMPARTIDO';
+    ctaText = externalLinkLabel?.trim() ? `🔗 ${escapeHtml(externalLinkLabel.trim())}` : '🔗 Abrir enlace';
+    messageBody = `Te compartimos el siguiente enlace de <strong>${eventTitle}</strong>. Haz clic en el botón de abajo para acceder:`;
+  } else if (type === 'pass') {
     badgeText = '🎟️ PASE DE ACCESO VIP';
     ctaText = '🎟️ Ver Mi Pase VIP';
     messageBody = `Aquí tienes tu pase de entrada VIP para <strong>${eventTitle}</strong>. Presenta este correo o tu código QR al llegar.`;
@@ -481,10 +484,11 @@ function buildGuestEmailHtml({ guest, event, invitation, publicUrl, type = 'invi
   }
 
   if (customBody?.trim()) {
-    messageBody = escapeHtml(customBody.trim()).replace(/\r?\n/g, '<br>');
+    const resolvedBody = replaceGuestPlaceholders(customBody.trim(), guest, { activePin: pinVal, externalUrl: externalUrl || '' });
+    messageBody = escapeHtml(resolvedBody).replace(/\r?\n/g, '<br>');
   }
 
-  const passQrBlock = qrImgUrl ? `
+  const passQrBlock = (!isExternalLink && qrImgUrl) ? `
     <table width="100%" border="0" cellspacing="0" cellpadding="0" style="margin:16px 0; text-align:center;">
       <tr>
         <td align="center">
@@ -497,7 +501,7 @@ function buildGuestEmailHtml({ guest, event, invitation, publicUrl, type = 'invi
     </table>
   ` : '';
 
-  const detailsHtml = `
+  const detailsHtml = isExternalLink ? '' : `
     <table width="100%" border="0" cellspacing="0" cellpadding="0" style="margin:24px 0; background-color:#fcfaf7; border:1px solid #efe4d8; border-radius:12px; padding:16px;">
       ${passQrBlock ? `<tr><td style="padding-bottom:12px;">${passQrBlock}</td></tr>` : ''}
       <tr>
@@ -636,11 +640,11 @@ function buildGuestEmailHtml({ guest, event, invitation, publicUrl, type = 'invi
   `.trim();
 }
 
-async function sendGuestInvitationEmail({ to, guest, event, invitation, publicUrl, type = 'invitation', messageBody, attachments }) {
-  const subject = messageSubject(type, event);
-  const rows = buildGuestMessage({ guest, event, invitation, publicUrl, type, messageBody }).filter(Boolean);
+async function sendGuestInvitationEmail({ to, guest, event, invitation, publicUrl, type = 'invitation', messageBody, externalUrl, externalLinkLabel, customSubject, attachments }) {
+  const subject = messageSubject(type, event, customSubject, externalLinkLabel);
+  const rows = buildGuestMessage({ guest, event, invitation, publicUrl, type, messageBody, externalUrl, externalLinkLabel }).filter(Boolean);
   const text = rows.join('\n\n');
-  const html = buildGuestEmailHtml({ guest, event, invitation, publicUrl, type, messageBody });
+  const html = buildGuestEmailHtml({ guest, event, invitation, publicUrl, type, messageBody, externalUrl, externalLinkLabel });
 
   return sendMail({ to, subject, text, html, attachments });
 }

@@ -1,7 +1,7 @@
 const crypto = require('crypto');
 const env = require('../config/env');
 const WhatsAppMessageLog = require('../models/WhatsAppMessageLog');
-const { customMessageRows } = require('./guestMessageBody');
+const { customMessageRows, resolveActivePin } = require('./guestMessageBody');
 
 const TEMPLATE_BY_TYPE = {
   invitation: 'invitation_link',
@@ -131,18 +131,34 @@ function eventLocationText(event) {
   return [event?.venue?.name, event?.venue?.address].filter(Boolean).join(' - ');
 }
 
-function buildText({ guest, event, invitation, type, text, messageBody }) {
-  const customRows = customMessageRows({ guest, messageBody, links: messageLinks(event, invitation, guest) });
+function buildText({ guest, event, invitation, type, text, messageBody, externalUrl, externalLinkLabel }) {
+  const isExternalLink = type === 'external_link';
+  const activePin = isExternalLink ? '' : resolveActivePin(invitation, guest);
+  const formattedExternalLink = externalUrl
+    ? (externalLinkLabel?.trim() ? `${externalLinkLabel.trim()}: ${externalUrl}` : externalUrl)
+    : '';
+  const links = isExternalLink
+    ? [formattedExternalLink].filter(Boolean)
+    : messageLinks(event, invitation, guest);
+  const customRows = customMessageRows({ guest, messageBody, links, activePin, externalUrl: externalUrl || '' });
   if (customRows) return customRows.join('\n\n');
   if (text) return text;
   const title = event?.title || invitation?.content?.headline || 'nuestro evento';
   const date = eventDateText(event);
   const location = eventLocationText(event);
-  const links = messageLinks(event, invitation, guest);
+  const pinLine = activePin ? `🔑 Tu NIP de acceso: ${activePin}` : '';
+
+  if (isExternalLink) {
+    return [
+      `Hola ${guest.name}, te compartimos el siguiente enlace de ${title}:`,
+      ...links
+    ].filter(Boolean).join('\n\n');
+  }
 
   if (type === 'reminder') {
     return [
       `Hola ${guest.name}, te recordamos confirmar tu asistencia a ${title}.`,
+      pinLine,
       date ? `Fecha: ${date}` : '',
       ...links,
       'Tu confirmacion nos ayuda a organizar mejor el evento.'
@@ -152,6 +168,7 @@ function buildText({ guest, event, invitation, type, text, messageBody }) {
   if (type === 'event_reminder' || type === 'location_change') {
     return [
       `Hola ${guest.name}, te compartimos un recordatorio para ${title}.`,
+      pinLine,
       date ? `Fecha: ${date}` : '',
       location ? `Lugar: ${location}` : '',
       ...links
@@ -169,6 +186,7 @@ function buildText({ guest, event, invitation, type, text, messageBody }) {
 
   return [
     `Hola ${guest.name}, te comparto tu invitacion digital para ${title}.`,
+    pinLine,
     date ? `Fecha: ${date}` : '',
     location ? `Lugar: ${location}` : '',
     ...links,
@@ -333,9 +351,9 @@ async function sendOpenWaMedia({ phone, media }) {
   return data;
 }
 
-function shouldFallbackFromOpenWa(error, normalizedMedia, messageBody) {
+function shouldFallbackFromOpenWa(error, normalizedMedia, messageBody, type) {
   if (activeProvider() !== 'openwa' || fallbackProvider() !== 'meta' || !isFallbackEnabled()) return false;
-  if (normalizedMedia || messageBody) return false;
+  if (normalizedMedia || messageBody || type === 'external_link') return false;
   if (error.name === 'AbortError') return true;
   if (!error.statusCode) return true;
   return error.statusCode === 501 || error.statusCode >= 500;
@@ -385,15 +403,17 @@ function normalizeMedia(media, fallbackCaption) {
   return normalized;
 }
 
-async function sendMessage({ owner, guest, event, invitation, type = 'invitation', text, messageBody, media }) {
+async function sendMessage({ owner, guest, event, invitation, type = 'invitation', text, messageBody, externalUrl, externalLinkLabel, media }) {
   const provider = activeProvider();
-  if (provider === 'meta' && messageBody) {
-    const error = new Error('Meta solo permite el texto de la plantilla aprobada. Quita el texto personalizado o usa OpenWA.');
+  if (provider === 'meta' && (messageBody || type === 'external_link')) {
+    const error = new Error(type === 'external_link'
+      ? 'Meta solo permite plantillas aprobadas. Usa OpenWA o envío por correo para compartir enlaces externos.'
+      : 'Meta solo permite el texto de la plantilla aprobada. Quita el texto personalizado o usa OpenWA.');
     error.statusCode = 400;
     throw error;
   }
   const phone = normalizePhone(guest.phone);
-  const finalText = buildText({ guest, event, invitation, type, text, messageBody });
+  const finalText = buildText({ guest, event, invitation, type, text, messageBody, externalUrl, externalLinkLabel });
   const normalizedMedia = normalizeMedia(media, finalText);
   const templateName = provider === 'meta' ? (TEMPLATE_BY_TYPE[type] || TEMPLATE_BY_TYPE.invitation) : undefined;
   const log = await WhatsAppMessageLog.create({
@@ -428,7 +448,7 @@ async function sendMessage({ owner, guest, event, invitation, type = 'invitation
     try {
       sendResult = await sendViaProvider(provider, { phone, type, guest, event, invitation, text: finalText, normalizedMedia });
     } catch (error) {
-      if (!shouldFallbackFromOpenWa(error, normalizedMedia, messageBody)) throw error;
+      if (!shouldFallbackFromOpenWa(error, normalizedMedia, messageBody, type)) throw error;
       log.fallbackFrom = 'openwa';
       log.fallbackError = error.message;
       finalProvider = 'meta';

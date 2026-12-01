@@ -8,7 +8,7 @@ const whatsappMessageLogSchema = new mongoose.Schema({
   provider: { type: String, enum: ['disabled', 'meta', 'openwa'], required: true, index: true },
   fallbackFrom: { type: String, enum: ['meta', 'openwa'] },
   fallbackError: String,
-  type: { type: String, enum: ['invitation', 'reminder', 'event_reminder', 'location_change', 'thanks', 'freeform'], required: true },
+  type: { type: String, enum: ['invitation', 'reminder', 'event_reminder', 'location_change', 'thanks', 'external_link', 'freeform'], required: true },
   phone: { type: String, trim: true },
   textPreview: String,
   templateName: String,

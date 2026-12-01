@@ -36,17 +36,25 @@ const importBody = z.object({
   event: z.string().min(12)
 }).strict();
 
+const messageTypeEnum = z.enum(['invitation', 'reminder', 'event_reminder', 'location_change', 'thanks', 'external_link']);
+
 const communicationBody = z.object({
   communicationStatus: z.enum(['pending', 'sent', 'delivered', 'read', 'opened', 'failed', 'confirmed']),
-  messageType: z.enum(['invitation', 'reminder', 'event_reminder', 'location_change', 'thanks']).optional(),
+  messageType: messageTypeEnum.optional(),
   channel: z.enum(['whatsapp', 'email']).optional()
 }).strict();
 
 const emailSendBody = z.object({
-  messageType: z.enum(['invitation', 'reminder', 'event_reminder', 'location_change', 'thanks']).optional(),
+  messageType: messageTypeEnum.optional(),
   messageBody: z.string().trim().min(1).max(2000).optional(),
+  externalUrl: z.string().trim().url('Ingresa una URL externa válida (http:// o https://)').max(2000).optional(),
+  externalLinkLabel: z.string().trim().max(120).optional(),
+  customSubject: z.string().trim().max(200).optional(),
   attachPass: z.boolean().optional()
-}).strict();
+}).strict().refine(
+  (body) => body.messageType !== 'external_link' || Boolean(body.externalUrl),
+  { message: 'Ingresa una URL externa válida para enviar un enlace externo', path: ['externalUrl'] }
+);
 
 const whatsappMediaBody = z.object({
   type: z.enum(['image', 'video', 'audio', 'document']),
@@ -58,17 +66,24 @@ const whatsappMediaBody = z.object({
 }).strict().refine((media) => Boolean(media.url || media.base64), 'Media requiere url o base64');
 
 const whatsappSendBody = z.object({
-  messageType: z.enum(['invitation', 'reminder', 'event_reminder', 'location_change', 'thanks']),
+  messageType: messageTypeEnum,
   text: z.string().max(3000).optional(),
   messageBody: z.string().trim().min(1).max(2000).optional(),
+  externalUrl: z.string().trim().url('Ingresa una URL externa válida (http:// o https://)').max(2000).optional(),
+  externalLinkLabel: z.string().trim().max(120).optional(),
   media: whatsappMediaBody.optional(),
   attachPass: z.boolean().optional()
-}).strict();
+}).strict().refine(
+  (body) => body.messageType !== 'external_link' || Boolean(body.externalUrl),
+  { message: 'Ingresa una URL externa válida para enviar un enlace externo', path: ['externalUrl'] }
+);
 
 const whatsappBulkBody = z.object({
   confirm: z.boolean(),
-  messageType: z.enum(['invitation', 'reminder', 'event_reminder', 'location_change', 'thanks']),
+  messageType: messageTypeEnum,
   messageBody: z.string().trim().min(1).max(2000).optional(),
+  externalUrl: z.string().trim().url('Ingresa una URL externa válida (http:// o https://)').max(2000).optional(),
+  externalLinkLabel: z.string().trim().max(120).optional(),
   media: whatsappMediaBody.optional(),
   attachPass: z.boolean().optional(),
   guestIds: z.array(z.string().min(12)).max(200).optional(),
@@ -78,7 +93,10 @@ const whatsappBulkBody = z.object({
     communicationStatus: z.string().optional(),
     group: z.string().optional()
   }).strict().optional()
-}).strict();
+}).strict().refine(
+  (body) => body.messageType !== 'external_link' || Boolean(body.externalUrl),
+  { message: 'Ingresa una URL externa válida para enviar un enlace externo', path: ['externalUrl'] }
+);
 
 const whatsappPassTokenParams = validate(z.object({ params: z.object({ token: z.string().min(20).max(1200) }) }));
 router.get('/whatsapp-pass/:token/pase.png', whatsappPassTokenParams, controller.whatsappPassImage);
