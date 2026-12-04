@@ -1,10 +1,11 @@
-﻿const mongoose = require('mongoose');
+const mongoose = require('mongoose');
 
 const albumAssetSchema = new mongoose.Schema({
   owner: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
   event: { type: mongoose.Schema.Types.ObjectId, ref: 'Event', required: true, index: true },
   invitation: { type: mongoose.Schema.Types.ObjectId, ref: 'Invitation', index: true },
   guest: { type: mongoose.Schema.Types.ObjectId, ref: 'Guest' },
+  deviceToken: { type: String, trim: true, index: true },
   uploaderName: { type: String, trim: true },
   uploaderEmail: { type: String, lowercase: true, trim: true },
   key: { type: String, required: true },

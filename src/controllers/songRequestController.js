@@ -486,3 +486,5 @@ exports.lookupYouTubePublic = asyncHandler(async (req, res) => {
   const video = await searchYouTubeVideo(query);
   res.json({ video, query });
 });
+
+exports.searchYouTubeVideo = searchYouTubeVideo;

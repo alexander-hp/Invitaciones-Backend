@@ -35,4 +35,68 @@ router.post('/:token/song-requests', validate(z.object({
   }).strict()
 })), controller.addSong);
 
+// Rutas del Portal de Invitado (guest_portal)
+router.post('/:token/guest/identify', validate(z.object({
+  body: z.object({
+    identifier: z.string().min(2).max(160),
+    deviceToken: z.string().max(120).optional()
+  }).strict()
+})), controller.identifyGuest);
+
+router.get('/:token/guest/me', controller.guestMe);
+
+router.post('/:token/guest/album', upload.single('file'), validate(z.object({
+  body: z.object({
+    uploaderName: z.string().max(120).optional().or(z.literal('')),
+    uploaderEmail: z.string().email().optional().or(z.literal('')),
+    deviceToken: z.string().max(120).optional().or(z.literal(''))
+  }).strict()
+})), controller.guestUploadAlbum);
+
+router.delete('/:token/guest/album/:assetId', controller.guestRemoveAlbum);
+
+router.post('/:token/guest/song-lookup', validate(z.object({
+  body: z.object({
+    query: z.string().min(1).max(300)
+  }).strict()
+})), controller.guestLookupSong);
+
+router.post('/:token/guest/song-requests', validate(z.object({
+  body: z.object({
+    title: z.string().max(180).optional().or(z.literal('')),
+    artist: z.string().max(180).optional().or(z.literal('')),
+    query: z.string().max(300).optional().or(z.literal('')),
+    sourceUrl: z.string().max(1000).optional().or(z.literal('')),
+    url: z.string().max(1000).optional().or(z.literal('')),
+    thumbnailUrl: z.string().max(1000).optional().or(z.literal('')),
+    dedication: z.string().max(500).optional().or(z.literal('')),
+    requesterName: z.string().max(120).optional().or(z.literal('')),
+    requesterEmail: z.string().email().optional().or(z.literal('')),
+    deviceToken: z.string().max(120).optional().or(z.literal(''))
+  }).strict().refine((b) => Boolean((b.title || '').trim() || (b.query || '').trim() || (b.sourceUrl || '').trim() || (b.url || '').trim()), 'Ingresa una canción o búsqueda')
+})), controller.guestCreateSong);
+
+router.delete('/:token/guest/song-requests/:songRequestId', controller.guestRemoveSong);
+
+router.post('/:token/guest/dedications', validate(z.object({
+  body: z.object({
+    publicName: z.string().max(120).optional().or(z.literal('')),
+    email: z.string().email().optional().or(z.literal('')),
+    message: z.string().min(2).max(1200),
+    type: z.enum(['dedication', 'wish', 'memory', 'toast']).optional(),
+    visibility: z.enum(['public', 'hosts_only']).optional(),
+    deviceToken: z.string().max(120).optional().or(z.literal(''))
+  }).strict()
+})), controller.guestCreateDedication);
+
+router.patch('/:token/guest/dedications/:dedicationId', validate(z.object({
+  body: z.object({
+    publicName: z.string().max(120).optional().or(z.literal('')),
+    message: z.string().min(2).max(1200),
+    visibility: z.enum(['public', 'hosts_only']).optional()
+  }).strict()
+})), controller.guestUpdateDedication);
+
+router.delete('/:token/guest/dedications/:dedicationId', controller.guestRemoveDedication);
+
 module.exports = router;

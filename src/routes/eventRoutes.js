@@ -224,7 +224,7 @@ const songRequestBody = z.object({
 const dedicationStatusBody = z.object({ status: z.enum(['pending', 'approved', 'rejected', 'hidden']) }).strict();
 const publicEmailBody = z.object({ email: z.string().email() }).strict();
 const accessLinkBody = z.object({
-  role: z.enum(['check_in', 'album_review', 'photographer', 'album_view', 'client_view', 'guest_ops', 'dj', 'integration_api']),
+  role: z.enum(['check_in', 'album_review', 'photographer', 'album_view', 'client_view', 'guest_ops', 'dj', 'integration_api', 'guest_portal']),
   label: z.string().max(120).optional(),
   days: z.number().int().min(1).max(90).optional()
 }).strict();

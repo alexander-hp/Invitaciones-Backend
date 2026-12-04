@@ -5,6 +5,7 @@ const dedicationSchema = new mongoose.Schema({
   event: { type: mongoose.Schema.Types.ObjectId, ref: 'Event', required: true, index: true },
   invitation: { type: mongoose.Schema.Types.ObjectId, ref: 'Invitation', index: true },
   guest: { type: mongoose.Schema.Types.ObjectId, ref: 'Guest', index: true },
+  deviceToken: { type: String, trim: true, index: true },
   publicName: { type: String, trim: true },
   email: { type: String, lowercase: true, trim: true },
   message: { type: String, required: true, trim: true },

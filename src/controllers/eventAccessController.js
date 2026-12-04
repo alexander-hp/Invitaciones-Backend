@@ -1,5 +1,7 @@
-const { PutObjectCommand, S3Client } = require('@aws-sdk/client-s3');
+const crypto = require('crypto');
+const { DeleteObjectCommand, PutObjectCommand, S3Client } = require('@aws-sdk/client-s3');
 const AlbumAsset = require('../models/AlbumAsset');
+const Dedication = require('../models/Dedication');
 const Event = require('../models/Event');
 const Invitation = require('../models/Invitation');
 const EventAccessToken = require('../models/EventAccessToken');
@@ -9,9 +11,11 @@ const Rsvp = require('../models/Rsvp');
 const SongRequest = require('../models/SongRequest');
 const env = require('../config/env');
 const asyncHandler = require('../utils/asyncHandler');
-const { notifyReviewStatus } = require('../utils/moderation');
+const { initialModerationStatus, notifyReviewStatus } = require('../utils/moderation');
 const { deriveSongPriority, decorateSongRequest, orderSongRequests } = require('../utils/songQueue');
 const { logEventActivity } = require('../services/eventLogService');
+const { signGuestSession, verifyGuestSessionForEvent } = require('../utils/guestSession');
+const { searchYouTubeVideo } = require('./songRequestController');
 
 const s3 = new S3Client({ region: env.awsRegion });
 const IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
@@ -25,7 +29,8 @@ const ROLE_PERMISSIONS = {
   client_view: ['client_view'],
   guest_ops: ['check_in', 'album_review', 'client_view', 'guest_ops', 'song_review'],
   dj: ['song_review'],
-  integration_api: ['external_api']
+  integration_api: ['external_api'],
+  guest_portal: ['guest_portal', 'album_view']
 };
 
 function hasPermission(access, permission) {
@@ -106,14 +111,40 @@ function getYouTubeId(url) {
 
 exports.session = asyncHandler(async (req, res) => {
   const access = await getActiveAccess(req.params.token);
-  const [event, invitation, guests, rsvps, tables, albumAssets, songRequests] = await Promise.all([
-    Event.findById(access.event).select('title type date venue mode externalSiteUrl externalSiteLabel externalPortalSlug'),
-    Invitation.findOne({ event: access.event }).select('slug status'),
-    hasPermission(access, 'check_in') || hasPermission(access, 'client_view') ? Guest.find({ event: access.event }).sort('name') : [],
-    hasPermission(access, 'client_view') ? Rsvp.find({ event: access.event }).sort('-createdAt').limit(200) : [],
-    hasPermission(access, 'client_view') ? EventTable.find({ event: access.event }).sort('order name') : [],
-    hasPermission(access, 'album_review') || hasPermission(access, 'album_view') || hasPermission(access, 'album_upload') ? AlbumAsset.find({ event: access.event }).sort('-createdAt').limit(200) : [],
-    hasPermission(access, 'song_review') ? SongRequest.find({ event: access.event }).populate('guest', 'name group roles relationshipLabel visibilityGroup tableName').sort({ sortOrder: 1, createdAt: -1 }).limit(200) : []
+  const isGuestPortal = access.role === 'guest_portal';
+  const [event, invitation, guests, rsvps, tables, albumAssets, songRequests, publicDedications] = await Promise.all([
+    Event.findById(access.event).select(
+      isGuestPortal
+        ? 'title type date time hosts venue mode externalSiteUrl externalSiteLabel externalPortalSlug externalContent.coverImageUrl externalContent.heroImageUrl externalContent.songRequestSettings externalContent.dedicationSettings'
+        : 'title type date venue mode externalSiteUrl externalSiteLabel externalPortalSlug'
+    ),
+    Invitation.findOne({ event: access.event }).sort('-publishedAt -createdAt').select(
+      isGuestPortal
+        ? 'slug status content.coverImageUrl content.privateAlbum content.songRequestSettings content.dedicationSettings'
+        : 'slug status'
+    ),
+    !isGuestPortal && (hasPermission(access, 'check_in') || hasPermission(access, 'client_view')) ? Guest.find({ event: access.event }).sort('name') : [],
+    !isGuestPortal && hasPermission(access, 'client_view') ? Rsvp.find({ event: access.event }).sort('-createdAt').limit(200) : [],
+    !isGuestPortal && hasPermission(access, 'client_view') ? EventTable.find({ event: access.event }).sort('order name') : [],
+    isGuestPortal
+      ? AlbumAsset.find({ event: access.event, status: 'approved' }).sort('-createdAt').limit(200)
+      : (hasPermission(access, 'album_review') || hasPermission(access, 'album_view') || hasPermission(access, 'album_upload')
+        ? AlbumAsset.find({ event: access.event }).sort('-createdAt').limit(200)
+        : []),
+    isGuestPortal
+      ? SongRequest.find({ event: access.event, status: { $in: ['approved', 'played'] } })
+        .select('title artist dedication status sourceProvider sourceUrl thumbnailUrl previewUrl playedAt createdAt sortOrder')
+        .sort({ sortOrder: 1, createdAt: -1 })
+        .limit(100)
+      : (hasPermission(access, 'song_review')
+        ? SongRequest.find({ event: access.event }).populate('guest', 'name group roles relationshipLabel visibilityGroup tableName').sort({ sortOrder: 1, createdAt: -1 }).limit(200)
+        : []),
+    isGuestPortal
+      ? Dedication.find({ event: access.event, status: 'approved', visibility: 'public' })
+        .select('publicName message type status visibility createdAt reviewedAt')
+        .sort('-createdAt')
+        .limit(100)
+      : []
   ]);
   access.lastUsedAt = new Date();
   await access.save();
@@ -127,6 +158,7 @@ exports.session = asyncHandler(async (req, res) => {
     rsvps,
     tables,
     albumAssets,
+    publicDedications,
     songRequests: orderSongRequests(songRequests),
     expiresAt: access.expiresAt
   });
@@ -365,4 +397,544 @@ exports.addSong = asyncHandler(async (req, res) => {
   });
 
   res.status(201).json({ songRequest });
+});
+
+// ── PORTAL DE INVITADO EN EVENTO (guest_portal) ──
+
+const GUEST_PORTAL_SCOPE = 'event_access';
+
+function assertGuestPortalPermission(access) {
+  if (!hasPermission(access, 'guest_portal')) {
+    const error = new Error('Este enlace no corresponde al portal de invitados');
+    error.statusCode = 403;
+    throw error;
+  }
+}
+
+function normalizePhoneDigits(value) {
+  return value ? String(value).replace(/\D/g, '') : '';
+}
+
+function normalizeDeviceToken(raw) {
+  const clean = String(raw || '').trim().replace(/[^a-zA-Z0-9._-]/g, '').slice(0, 120);
+  return clean.length >= 8 ? clean : '';
+}
+
+function extractDeviceToken(req) {
+  return normalizeDeviceToken(req.get('x-guest-device') || req.query?.deviceToken || req.body?.deviceToken);
+}
+
+function serializePortalGuest(guest) {
+  if (!guest) return null;
+  return {
+    id: guest._id,
+    name: guest.name,
+    email: guest.email,
+    phone: guest.phone,
+    group: guest.group,
+    roles: guest.roles || [],
+    tags: guest.tags || [],
+    relationshipLabel: guest.relationshipLabel,
+    visibilityGroup: guest.visibilityGroup,
+    allowedCompanions: guest.allowedCompanions,
+    companions: guest.companions || [],
+    status: guest.status,
+    checkInCode: guest.checkInCode,
+    qrCode: guest.qrCode || guest.checkInCode,
+    tableName: guest.tableName,
+    seatLabel: guest.seatLabel,
+    checkedIn: guest.checkedIn,
+    checkedInAt: guest.checkedInAt
+  };
+}
+
+async function resolveOptionalPortalGuest(req, eventId) {
+  const authHeader = req.get('authorization') || '';
+  if (!authHeader.trim()) return null;
+  const { guest } = await verifyGuestSessionForEvent(req, { _id: eventId }, GUEST_PORTAL_SCOPE);
+  return guest;
+}
+
+function buildGuestOrDeviceQuery(eventId, guest, deviceToken) {
+  const clauses = [];
+  if (guest?._id) clauses.push({ guest: guest._id });
+  if (deviceToken) clauses.push({ deviceToken });
+  if (!clauses.length) return null;
+  return clauses.length === 1 ? { event: eventId, ...clauses[0] } : { event: eventId, $or: clauses };
+}
+
+exports.identifyGuest = asyncHandler(async (req, res) => {
+  const access = await getActiveAccess(req.params.token);
+  assertGuestPortalPermission(access);
+
+  const rawIdentifier = String(req.validated.body.identifier || '').trim();
+  const deviceToken = extractDeviceToken(req);
+  if (!rawIdentifier) {
+    const error = new Error('Ingresa tu correo, teléfono o código de pase');
+    error.statusCode = 400;
+    throw error;
+  }
+
+  let guest = null;
+
+  // 1. Búsqueda por correo
+  if (rawIdentifier.includes('@')) {
+    guest = await Guest.findOne({ event: access.event, email: rawIdentifier.toLowerCase() });
+  }
+
+  // 2. Búsqueda por código de pase / QR / token de invitación
+  if (!guest) {
+    const escaped = rawIdentifier.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const exactRegex = new RegExp(`^${escaped}$`, 'i');
+    guest = await Guest.findOne({
+      event: access.event,
+      $or: [
+        { checkInCode: exactRegex },
+        { qrCode: exactRegex },
+        { invitationToken: rawIdentifier }
+      ]
+    });
+  }
+
+  // 3. Búsqueda por teléfono (últimos 10 dígitos o coincidencia exacta de dígitos >= 7)
+  if (!guest) {
+    const digits = normalizePhoneDigits(rawIdentifier);
+    if (digits.length >= 7) {
+      const candidates = await Guest.find({ event: access.event, phone: { $exists: true, $ne: '' } });
+      guest = candidates.find((candidate) => {
+        const stored = normalizePhoneDigits(candidate.phone);
+        if (!stored) return false;
+        if (digits.length >= 10 && stored.length >= 10) {
+          return stored.slice(-10) === digits.slice(-10);
+        }
+        return stored === digits;
+      }) || null;
+    }
+  }
+
+  if (!guest) {
+    const error = new Error('No encontramos un pase con ese dato en la lista del evento. Verifica tu correo, teléfono o código QR.');
+    error.statusCode = 404;
+    throw error;
+  }
+
+  const updates = {};
+  if (!guest.checkInCode) {
+    guest.checkInCode = crypto.randomBytes(5).toString('hex').toUpperCase();
+    updates.checkInCode = guest.checkInCode;
+  }
+  if (!guest.qrCode) {
+    guest.qrCode = guest.checkInCode;
+    updates.qrCode = guest.qrCode;
+  }
+  if (Object.keys(updates).length > 0) {
+    await Guest.updateOne({ _id: guest._id }, { $set: updates });
+  }
+
+  // Vincular envíos previos hechos desde este mismo dispositivo durante el evento
+  if (deviceToken) {
+    const unlinkedFilter = { event: access.event, deviceToken, $or: [{ guest: { $exists: false } }, { guest: null }] };
+    await Promise.all([
+      AlbumAsset.updateMany(unlinkedFilter, { $set: { guest: guest._id } }),
+      SongRequest.updateMany(unlinkedFilter, { $set: { guest: guest._id } }),
+      Dedication.updateMany(unlinkedFilter, { $set: { guest: guest._id } })
+    ]);
+  }
+
+  const guestSessionToken = signGuestSession({ _id: access.event }, guest, GUEST_PORTAL_SCOPE);
+  access.lastUsedAt = new Date();
+  await access.save();
+
+  res.json({
+    message: `¡Hola ${guest.name}! Tu pase y actividad quedaron vinculados.`,
+    guest: serializePortalGuest(guest),
+    guestSessionToken
+  });
+});
+
+exports.guestMe = asyncHandler(async (req, res) => {
+  const access = await getActiveAccess(req.params.token);
+  assertGuestPortalPermission(access);
+
+  const guest = await resolveOptionalPortalGuest(req, access.event);
+  const deviceToken = extractDeviceToken(req);
+  const ownerQuery = buildGuestOrDeviceQuery(access.event, guest, deviceToken);
+
+  const [rsvp, albumUploads, songRequests, dedications, approvedAlbumAssets, publicDedications, publicSongs] = await Promise.all([
+    guest ? Rsvp.findOne({ event: access.event, guest: guest._id }).sort('-updatedAt') : null,
+    ownerQuery ? AlbumAsset.find(ownerQuery).sort('-createdAt').limit(100) : [],
+    ownerQuery ? SongRequest.find(ownerQuery).sort('-createdAt').limit(100) : [],
+    ownerQuery ? Dedication.find(ownerQuery).sort('-createdAt').limit(100) : [],
+    AlbumAsset.find({ event: access.event, status: 'approved' }).sort('-createdAt').limit(200),
+    Dedication.find({ event: access.event, status: 'approved', visibility: 'public' })
+      .select('publicName message type status visibility createdAt reviewedAt')
+      .sort('-createdAt')
+      .limit(100),
+    SongRequest.find({ event: access.event, status: { $in: ['approved', 'played'] } })
+      .select('title artist dedication status sourceProvider sourceUrl thumbnailUrl previewUrl playedAt createdAt sortOrder')
+      .sort({ sortOrder: 1, createdAt: -1 })
+      .limit(100)
+  ]);
+
+  res.json({
+    guest: serializePortalGuest(guest),
+    rsvp,
+    albumUploads,
+    songRequests,
+    dedications,
+    approvedAlbumAssets,
+    publicDedications,
+    publicSongs: orderSongRequests(publicSongs)
+  });
+});
+
+exports.guestUploadAlbum = asyncHandler(async (req, res) => {
+  const access = await getActiveAccess(req.params.token);
+  assertGuestPortalPermission(access);
+
+  const [event, invitation, guest] = await Promise.all([
+    Event.findById(access.event).select('_id owner title externalContent'),
+    Invitation.findOne({ event: access.event }).sort('-publishedAt -createdAt').select('_id content.moderationSettings'),
+    resolveOptionalPortalGuest(req, access.event)
+  ]);
+  if (!event) {
+    const error = new Error('Evento no encontrado');
+    error.statusCode = 404;
+    throw error;
+  }
+
+  const deviceToken = extractDeviceToken(req);
+  const uploaderName = String(req.validated.body.uploaderName || guest?.name || 'Invitado').trim().slice(0, 120);
+  const uploaderEmail = String(req.validated.body.uploaderEmail || guest?.email || '').toLowerCase().trim();
+
+  const upload = await uploadAlbumFile(req.file, event.owner, event._id);
+  const modSettings = invitation?.content?.moderationSettings || event.externalContent?.moderationSettings || {};
+  const status = initialModerationStatus({
+    guest,
+    settings: modSettings,
+    kind: 'album',
+    requireApproval: true
+  });
+
+  const asset = await AlbumAsset.create({
+    owner: event.owner,
+    event: event._id,
+    invitation: invitation?._id,
+    guest: guest?._id,
+    deviceToken: deviceToken || undefined,
+    uploaderName: uploaderName || 'Invitado',
+    uploaderEmail: uploaderEmail || undefined,
+    key: upload.key,
+    url: upload.url,
+    status,
+    reviewedAt: status === 'approved' ? new Date() : undefined
+  });
+
+  access.lastUsedAt = new Date();
+  await access.save();
+
+  logEventActivity({
+    eventId: event._id,
+    actor: guest ? { _id: guest._id, name: guest.name, email: guest.email } : { name: asset.uploaderName, role: 'guest_portal' },
+    actorType: 'guest',
+    category: 'album',
+    action: 'album_upload_submitted',
+    description: `Foto subida al álbum desde portal por ${asset.uploaderName}`,
+    metadata: { assetId: asset._id, url: asset.url, status: asset.status }
+  });
+
+  res.status(201).json({ asset });
+});
+
+exports.guestRemoveAlbum = asyncHandler(async (req, res) => {
+  const access = await getActiveAccess(req.params.token);
+  assertGuestPortalPermission(access);
+
+  const guest = await resolveOptionalPortalGuest(req, access.event);
+  const deviceToken = extractDeviceToken(req);
+  const ownerQuery = buildGuestOrDeviceQuery(access.event, guest, deviceToken);
+  if (!ownerQuery) {
+    const error = new Error('No se pudo verificar la propiedad de la fotografía');
+    error.statusCode = 403;
+    throw error;
+  }
+
+  const asset = await AlbumAsset.findOne({ ...ownerQuery, _id: req.params.assetId });
+  if (!asset) {
+    const error = new Error('Fotografía no encontrada');
+    error.statusCode = 404;
+    throw error;
+  }
+  if (asset.status !== 'pending') {
+    const error = new Error('Solo puedes retirar fotografías pendientes de revisión');
+    error.statusCode = 409;
+    throw error;
+  }
+
+  if (env.s3Bucket && asset.key) {
+    try {
+      await s3.send(new DeleteObjectCommand({ Bucket: env.s3Bucket, Key: asset.key }));
+    } catch (err) {
+      console.warn('Cleanup de foto pendiente falló:', err.message);
+    }
+  }
+  await AlbumAsset.deleteOne({ _id: asset._id });
+  res.json({ message: 'Fotografía retirada' });
+});
+
+exports.guestLookupSong = asyncHandler(async (req, res) => {
+  const access = await getActiveAccess(req.params.token);
+  assertGuestPortalPermission(access);
+
+  const query = String(req.validated.body.query || '').trim();
+  const video = query ? await searchYouTubeVideo(query) : null;
+  res.json({ video, query });
+});
+
+exports.guestCreateSong = asyncHandler(async (req, res) => {
+  const access = await getActiveAccess(req.params.token);
+  assertGuestPortalPermission(access);
+
+  const [event, invitation, guest] = await Promise.all([
+    Event.findById(access.event),
+    Invitation.findOne({ event: access.event }).sort('-publishedAt -createdAt').select('_id content.songRequestSettings content.moderationSettings'),
+    resolveOptionalPortalGuest(req, access.event)
+  ]);
+  if (!event) {
+    const error = new Error('Evento no encontrado');
+    error.statusCode = 404;
+    throw error;
+  }
+
+  const songSettings = invitation?.content?.songRequestSettings || event.externalContent?.songRequestSettings || {};
+  if (songSettings.enabled === false) {
+    const error = new Error('Las peticiones de canciones están deshabilitadas para este evento');
+    error.statusCode = 403;
+    throw error;
+  }
+
+  const deviceToken = extractDeviceToken(req);
+  const body = req.validated.body;
+  const maxRequests = Number(songSettings.maxRequestsPerGuest) > 0 ? Number(songSettings.maxRequestsPerGuest) : 5;
+  const ownerQuery = buildGuestOrDeviceQuery(event._id, guest, deviceToken);
+  if (ownerQuery) {
+    const count = await SongRequest.countDocuments({ ...ownerQuery, status: { $ne: 'rejected' } });
+    if (count >= maxRequests) {
+      const error = new Error(`Has alcanzado el límite de ${maxRequests} canciones solicitadas.`);
+      error.statusCode = 400;
+      throw error;
+    }
+  }
+
+  const rawUrl = String(body.sourceUrl || body.url || '').trim();
+  const cleanTitle = String(body.title || body.query || '').trim();
+  const cleanArtist = String(body.artist || '').trim();
+  const ytId = getYouTubeId(rawUrl);
+
+  let sourceProvider = /^https?:\/\//i.test(rawUrl) ? 'url' : 'manual';
+  let sourceUrl = /^https?:\/\//i.test(rawUrl) ? rawUrl : '';
+  let externalId = '';
+  let thumbnailUrl = String(body.thumbnailUrl || '').trim();
+
+  if (ytId) {
+    sourceProvider = 'youtube';
+    sourceUrl = `https://www.youtube.com/watch?v=${ytId}`;
+    externalId = ytId;
+    if (!thumbnailUrl) thumbnailUrl = `https://img.youtube.com/vi/${ytId}/hqdefault.jpg`;
+  } else if (/spotify\.com/i.test(rawUrl)) {
+    sourceProvider = 'spotify';
+  }
+
+  const requesterName = String(guest?.name || body.requesterName || 'Invitado').trim().slice(0, 120);
+  const requesterEmail = String(guest?.email || body.requesterEmail || '').toLowerCase().trim();
+  const modSettings = invitation?.content?.moderationSettings || event.externalContent?.moderationSettings || {};
+  const status = initialModerationStatus({
+    guest,
+    settings: modSettings,
+    kind: 'song',
+    requireApproval: songSettings.requireApproval !== false
+  });
+
+  const maxOrderDoc = await SongRequest.findOne({ event: event._id }).sort({ sortOrder: -1 }).select('sortOrder');
+  const sortOrder = (maxOrderDoc?.sortOrder || 0) + 1;
+
+  const songRequest = await SongRequest.create({
+    owner: event.owner,
+    event: event._id,
+    invitation: invitation?._id,
+    guest: guest?._id,
+    deviceToken: deviceToken || undefined,
+    requesterName: requesterName || 'Invitado',
+    requesterEmail: requesterEmail || undefined,
+    title: cleanTitle || (ytId ? 'Canción de YouTube' : 'Canción solicitada'),
+    artist: cleanArtist,
+    dedication: String(body.dedication || '').trim(),
+    sourceProvider,
+    sourceUrl: sourceUrl || undefined,
+    externalId: externalId || undefined,
+    thumbnailUrl: thumbnailUrl || undefined,
+    sortOrder,
+    ...deriveSongPriority({ guest, requesterName }),
+    status,
+    reviewedAt: status === 'approved' ? new Date() : undefined
+  });
+
+  access.lastUsedAt = new Date();
+  await access.save();
+
+  logEventActivity({
+    eventId: event._id,
+    actor: guest ? { _id: guest._id, name: guest.name, email: guest.email } : { name: songRequest.requesterName, role: 'guest_portal' },
+    actorType: 'guest',
+    category: 'music',
+    action: 'song_requested',
+    description: `Canción solicitada desde portal por ${songRequest.requesterName}: ${songRequest.title}${songRequest.artist ? ' - ' + songRequest.artist : ''}`,
+    metadata: { songRequestId: songRequest._id, title: songRequest.title, artist: songRequest.artist, status: songRequest.status }
+  });
+
+  res.status(201).json({ songRequest });
+});
+
+exports.guestRemoveSong = asyncHandler(async (req, res) => {
+  const access = await getActiveAccess(req.params.token);
+  assertGuestPortalPermission(access);
+
+  const guest = await resolveOptionalPortalGuest(req, access.event);
+  const deviceToken = extractDeviceToken(req);
+  const ownerQuery = buildGuestOrDeviceQuery(access.event, guest, deviceToken);
+  if (!ownerQuery) {
+    const error = new Error('No se pudo verificar la propiedad de la solicitud');
+    error.statusCode = 403;
+    throw error;
+  }
+
+  const removed = await SongRequest.findOneAndDelete({ ...ownerQuery, _id: req.params.songRequestId, status: 'pending' });
+  if (!removed) {
+    const error = new Error('Solo puedes cancelar canciones pendientes');
+    error.statusCode = 409;
+    throw error;
+  }
+  res.json({ message: 'Solicitud de canción cancelada' });
+});
+
+exports.guestCreateDedication = asyncHandler(async (req, res) => {
+  const access = await getActiveAccess(req.params.token);
+  assertGuestPortalPermission(access);
+
+  const [event, invitation, guest] = await Promise.all([
+    Event.findById(access.event).select('_id owner title externalContent'),
+    Invitation.findOne({ event: access.event }).sort('-publishedAt -createdAt').select('_id content.dedicationSettings content.moderationSettings'),
+    resolveOptionalPortalGuest(req, access.event)
+  ]);
+  if (!event) {
+    const error = new Error('Evento no encontrado');
+    error.statusCode = 404;
+    throw error;
+  }
+
+  const dedSettings = invitation?.content?.dedicationSettings || event.externalContent?.dedicationSettings || {};
+  if (dedSettings.enabled === false) {
+    const error = new Error('Las dedicatorias están deshabilitadas para este evento');
+    error.statusCode = 403;
+    throw error;
+  }
+
+  const deviceToken = extractDeviceToken(req);
+  const body = req.validated.body;
+  const modSettings = invitation?.content?.moderationSettings || event.externalContent?.moderationSettings || {};
+  const status = initialModerationStatus({
+    guest,
+    settings: modSettings,
+    kind: 'dedication',
+    requireApproval: dedSettings.requireApproval !== false
+  });
+
+  const dedication = await Dedication.create({
+    owner: event.owner,
+    event: event._id,
+    invitation: invitation?._id,
+    guest: guest?._id,
+    deviceToken: deviceToken || undefined,
+    publicName: String(body.publicName || guest?.name || 'Invitado').trim().slice(0, 120),
+    email: String(guest?.email || body.email || '').toLowerCase().trim() || undefined,
+    message: String(body.message || '').trim(),
+    type: body.type || 'dedication',
+    visibility: body.visibility || 'public',
+    status,
+    reviewedAt: status === 'approved' ? new Date() : undefined
+  });
+
+  access.lastUsedAt = new Date();
+  await access.save();
+
+  logEventActivity({
+    eventId: event._id,
+    actor: guest ? { _id: guest._id, name: guest.name, email: guest.email } : { name: dedication.publicName, role: 'guest_portal' },
+    actorType: 'guest',
+    category: 'dedication',
+    action: 'dedication_submitted',
+    description: `Dedicatoria enviada desde portal por ${dedication.publicName}`,
+    metadata: { dedicationId: dedication._id, status: dedication.status, type: dedication.type }
+  });
+
+  res.status(201).json({ dedication });
+});
+
+exports.guestUpdateDedication = asyncHandler(async (req, res) => {
+  const access = await getActiveAccess(req.params.token);
+  assertGuestPortalPermission(access);
+
+  const guest = await resolveOptionalPortalGuest(req, access.event);
+  const deviceToken = extractDeviceToken(req);
+  const ownerQuery = buildGuestOrDeviceQuery(access.event, guest, deviceToken);
+  if (!ownerQuery) {
+    const error = new Error('No se pudo verificar la propiedad de la dedicatoria');
+    error.statusCode = 403;
+    throw error;
+  }
+
+  const dedication = await Dedication.findOne({ ...ownerQuery, _id: req.params.dedicationId });
+  if (!dedication) {
+    const error = new Error('Dedicatoria no encontrada');
+    error.statusCode = 404;
+    throw error;
+  }
+  if (dedication.status !== 'pending') {
+    const error = new Error('Solo puedes editar dedicatorias pendientes');
+    error.statusCode = 409;
+    throw error;
+  }
+
+  dedication.message = String(req.validated.body.message || '').trim();
+  if (req.validated.body.publicName !== undefined) {
+    dedication.publicName = String(req.validated.body.publicName || '').trim().slice(0, 120);
+  }
+  if (req.validated.body.visibility !== undefined) {
+    dedication.visibility = req.validated.body.visibility;
+  }
+  await dedication.save();
+
+  res.json({ dedication });
+});
+
+exports.guestRemoveDedication = asyncHandler(async (req, res) => {
+  const access = await getActiveAccess(req.params.token);
+  assertGuestPortalPermission(access);
+
+  const guest = await resolveOptionalPortalGuest(req, access.event);
+  const deviceToken = extractDeviceToken(req);
+  const ownerQuery = buildGuestOrDeviceQuery(access.event, guest, deviceToken);
+  if (!ownerQuery) {
+    const error = new Error('No se pudo verificar la propiedad de la dedicatoria');
+    error.statusCode = 403;
+    throw error;
+  }
+
+  const removed = await Dedication.findOneAndDelete({ ...ownerQuery, _id: req.params.dedicationId, status: 'pending' });
+  if (!removed) {
+    const error = new Error('Solo puedes retirar dedicatorias pendientes');
+    error.statusCode = 409;
+    throw error;
+  }
+  res.json({ message: 'Dedicatoria retirada' });
 });
