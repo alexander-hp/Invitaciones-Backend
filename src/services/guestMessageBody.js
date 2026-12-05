@@ -39,4 +39,22 @@ function customMessageRows({ guest, messageBody, links = [], activePin = '', ext
   ].filter(Boolean);
 }
 
-module.exports = { customMessageRows, replaceGuestPlaceholders, resolveActivePin };
+function personalizeExternalUrlForGuest(externalUrl, guest = {}) {
+  const raw = String(externalUrl || '').trim();
+  const token = String(guest?.invitationToken || '').trim();
+  if (!raw || !token) return raw;
+  if (!/\/(?:new\/)?external-access\/[^/?#]+/i.test(raw)) return raw;
+  try {
+    const parsed = new URL(raw);
+    if (!parsed.searchParams.has('t')) {
+      parsed.searchParams.set('t', token);
+    }
+    return parsed.toString();
+  } catch (_err) {
+    if (/[?&]t=/i.test(raw)) return raw;
+    const sep = raw.includes('?') ? '&' : '?';
+    return `${raw}${sep}t=${encodeURIComponent(token)}`;
+  }
+}
+
+module.exports = { customMessageRows, personalizeExternalUrlForGuest, replaceGuestPlaceholders, resolveActivePin };

@@ -112,6 +112,9 @@ function getYouTubeId(url) {
 exports.session = asyncHandler(async (req, res) => {
   const access = await getActiveAccess(req.params.token);
   const isGuestPortal = access.role === 'guest_portal';
+  const portalSecurity = isGuestPortal ? await resolveGuestPortalSecurity(access.event) : null;
+  const restrictUnauthPortalData = Boolean(isGuestPortal && portalSecurity?.isRestricted);
+
   const [event, invitation, guests, rsvps, tables, albumAssets, songRequests, publicDedications] = await Promise.all([
     Event.findById(access.event).select(
       isGuestPortal
@@ -120,26 +123,28 @@ exports.session = asyncHandler(async (req, res) => {
     ),
     Invitation.findOne({ event: access.event }).sort('-publishedAt -createdAt').select(
       isGuestPortal
-        ? 'slug status content.coverImageUrl content.privateAlbum content.songRequestSettings content.dedicationSettings'
+        ? 'slug status accessMode content.coverImageUrl content.privateAlbum content.songRequestSettings content.dedicationSettings'
         : 'slug status'
     ),
     !isGuestPortal && (hasPermission(access, 'check_in') || hasPermission(access, 'client_view')) ? Guest.find({ event: access.event }).sort('name') : [],
     !isGuestPortal && hasPermission(access, 'client_view') ? Rsvp.find({ event: access.event }).sort('-createdAt').limit(200) : [],
     !isGuestPortal && hasPermission(access, 'client_view') ? EventTable.find({ event: access.event }).sort('order name') : [],
     isGuestPortal
-      ? AlbumAsset.find({ event: access.event, status: 'approved' }).sort('-createdAt').limit(200)
+      ? (restrictUnauthPortalData ? [] : AlbumAsset.find({ event: access.event, status: 'approved' }).sort('-createdAt').limit(200))
       : (hasPermission(access, 'album_review') || hasPermission(access, 'album_view') || hasPermission(access, 'album_upload')
         ? AlbumAsset.find({ event: access.event }).sort('-createdAt').limit(200)
         : []),
     isGuestPortal
-      ? SongRequest.find({ event: access.event, status: { $in: ['approved', 'played'] } })
-        .select('title artist dedication status sourceProvider sourceUrl thumbnailUrl previewUrl playedAt createdAt sortOrder')
-        .sort({ sortOrder: 1, createdAt: -1 })
-        .limit(100)
+      ? (restrictUnauthPortalData
+        ? []
+        : SongRequest.find({ event: access.event, status: { $in: ['approved', 'played'] } })
+          .select('title artist dedication status sourceProvider sourceUrl thumbnailUrl previewUrl playedAt createdAt sortOrder')
+          .sort({ sortOrder: 1, createdAt: -1 })
+          .limit(100))
       : (hasPermission(access, 'song_review')
         ? SongRequest.find({ event: access.event }).populate('guest', 'name group roles relationshipLabel visibilityGroup tableName').sort({ sortOrder: 1, createdAt: -1 }).limit(200)
         : []),
-    isGuestPortal
+    isGuestPortal && !restrictUnauthPortalData
       ? Dedication.find({ event: access.event, status: 'approved', visibility: 'public' })
         .select('publicName message type status visibility createdAt reviewedAt')
         .sort('-createdAt')
@@ -153,6 +158,7 @@ exports.session = asyncHandler(async (req, res) => {
     invitation: invitation ? { slug: invitation.slug, status: invitation.status } : null,
     role: access.role,
     permissions: ROLE_PERMISSIONS[access.role] || [],
+    ...(portalSecurity ? { portalSecurity: portalSecurity.publicConfig } : {}),
     event,
     guests: guests.map(publicGuest),
     rsvps,
@@ -455,6 +461,90 @@ async function resolveOptionalPortalGuest(req, eventId) {
   return guest;
 }
 
+function guestMatchesSpecificRules(guest, rsvpSettings = {}) {
+  if (!guest) return false;
+  const allowedGuestIds = (rsvpSettings.allowedGuestIds || []).map(String);
+  if (allowedGuestIds.includes(String(guest._id))) return true;
+  const allowedRoles = (rsvpSettings.allowedRoles || []).map((v) => String(v || '').toLowerCase().trim()).filter(Boolean);
+  const allowedGroups = (rsvpSettings.allowedGroups || []).map((v) => String(v || '').trim()).filter(Boolean);
+  const allowedEmails = (rsvpSettings.allowedEmails || []).map((v) => String(v || '').toLowerCase().trim()).filter(Boolean);
+  const allowedPhones = (rsvpSettings.allowedPhones || []).map(normalizePhoneDigits).filter(Boolean);
+  const email = guest.email ? String(guest.email).toLowerCase().trim() : '';
+  const phone = normalizePhoneDigits(guest.phone);
+  const roles = (guest.roles || []).map((v) => String(v || '').toLowerCase().trim());
+  const groups = [guest.group, guest.visibilityGroup].map((v) => String(v || '').trim()).filter(Boolean);
+  return (
+    (email && allowedEmails.includes(email)) ||
+    (phone.length >= 10 && allowedPhones.some((allowed) => allowed.length >= 10 && phone.slice(-10) === allowed.slice(-10))) ||
+    roles.some((role) => allowedRoles.includes(role)) ||
+    groups.some((group) => allowedGroups.includes(group))
+  );
+}
+
+async function resolveGuestPortalSecurity(eventId) {
+  const invitation = await Invitation.findOne({ event: eventId })
+    .sort('-publishedAt -createdAt')
+    .select('slug status accessMode rsvpSettings content.accessScreen content.visualDesign.accessScreen content.visualDesignDraft.accessScreen publishedContent.accessScreen publishedContent.visualDesign.accessScreen')
+    .lean();
+
+  const accessMode = invitation?.accessMode || 'open';
+  const isRestricted = accessMode === 'guest_list' || accessMode === 'specific_users';
+  const isPublished = invitation?.status === 'published' && invitation?.publishedContent && Object.keys(invitation.publishedContent).length > 0;
+  const pub = invitation?.publishedContent || {};
+  const base = invitation?.content || {};
+  const rawAccessScreen = isPublished && (pub.accessScreen || pub.visualDesign?.accessScreen)
+    ? {
+      ...(base.visualDesign?.accessScreen || {}),
+      ...(base.accessScreen || {}),
+      ...(pub.visualDesign?.accessScreen || {}),
+      ...(pub.accessScreen || {})
+    }
+    : {
+      ...(pub.visualDesign?.accessScreen || {}),
+      ...(pub.accessScreen || {}),
+      ...(base.visualDesign?.accessScreen || {}),
+      ...(base.visualDesignDraft?.accessScreen || {}),
+      ...(base.accessScreen || {})
+    };
+
+  const requirePin = Boolean(rawAccessScreen.requirePin);
+  const pinMode = rawAccessScreen.pinMode === 'individual' ? 'individual' : 'event';
+  const eventPin = String(rawAccessScreen.eventPin || '').trim();
+  const pinInputLabel = rawAccessScreen.pinInputLabel || 'NIP de acceso';
+  const pinInputPlaceholder = rawAccessScreen.pinInputPlaceholder || 'Ingresa tu NIP';
+
+  return {
+    invitation,
+    accessMode,
+    isRestricted,
+    requirePin,
+    pinMode,
+    eventPin,
+    publicConfig: {
+      accessMode,
+      isRestricted,
+      requirePin,
+      pinMode,
+      pinInputLabel,
+      pinInputPlaceholder
+    }
+  };
+}
+
+function assertGuestAllowedForPortal(security, guest) {
+  if (!security?.isRestricted) return;
+  if (!guest) {
+    const error = new Error('Este evento es de acceso privado. Identifícate con tu pase de invitado para continuar.');
+    error.statusCode = 401;
+    throw error;
+  }
+  if (security.accessMode === 'specific_users' && !guestMatchesSpecificRules(guest, security.invitation?.rsvpSettings)) {
+    const error = new Error('Tu perfil de invitado no tiene permiso para acceder a este portal.');
+    error.statusCode = 403;
+    throw error;
+  }
+}
+
 function buildGuestOrDeviceQuery(eventId, guest, deviceToken) {
   const clauses = [];
   if (guest?._id) clauses.push({ guest: guest._id });
@@ -467,23 +557,32 @@ exports.identifyGuest = asyncHandler(async (req, res) => {
   const access = await getActiveAccess(req.params.token);
   assertGuestPortalPermission(access);
 
+  const security = await resolveGuestPortalSecurity(access.event);
+  const rawGuestToken = String(req.validated.body.guestToken || '').trim();
   const rawIdentifier = String(req.validated.body.identifier || '').trim();
+  const providedPin = String(req.validated.body.pin || '').trim();
   const deviceToken = extractDeviceToken(req);
-  if (!rawIdentifier) {
-    const error = new Error('Ingresa tu correo, teléfono o código de pase');
-    error.statusCode = 400;
-    throw error;
-  }
 
   let guest = null;
+  let matchedBySecretCode = false;
 
-  // 1. Búsqueda por correo
-  if (rawIdentifier.includes('@')) {
-    guest = await Guest.findOne({ event: access.event, email: rawIdentifier.toLowerCase() });
-  }
+  // 0. Auto-login con token personal de invitación (?t=...) enviado desde Comunicación
+  if (rawGuestToken) {
+    guest = await Guest.findOne({ event: access.event, invitationToken: rawGuestToken });
+    if (!guest) {
+      const error = new Error('El enlace personalizado no es válido para este evento.');
+      error.statusCode = 404;
+      throw error;
+    }
+    matchedBySecretCode = true;
+  } else {
+    if (!rawIdentifier) {
+      const error = new Error('Ingresa tu correo, teléfono o código QR del pase');
+      error.statusCode = 400;
+      throw error;
+    }
 
-  // 2. Búsqueda por código de pase / QR / token de invitación
-  if (!guest) {
+    // 1. Búsqueda por código de pase / QR / token de invitación
     const escaped = rawIdentifier.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const exactRegex = new RegExp(`^${escaped}$`, 'i');
     guest = await Guest.findOne({
@@ -494,21 +593,29 @@ exports.identifyGuest = asyncHandler(async (req, res) => {
         { invitationToken: rawIdentifier }
       ]
     });
-  }
+    if (guest) {
+      matchedBySecretCode = true;
+    }
 
-  // 3. Búsqueda por teléfono (últimos 10 dígitos o coincidencia exacta de dígitos >= 7)
-  if (!guest) {
-    const digits = normalizePhoneDigits(rawIdentifier);
-    if (digits.length >= 7) {
-      const candidates = await Guest.find({ event: access.event, phone: { $exists: true, $ne: '' } });
-      guest = candidates.find((candidate) => {
-        const stored = normalizePhoneDigits(candidate.phone);
-        if (!stored) return false;
-        if (digits.length >= 10 && stored.length >= 10) {
-          return stored.slice(-10) === digits.slice(-10);
-        }
-        return stored === digits;
-      }) || null;
+    // 2. Búsqueda por correo
+    if (!guest && rawIdentifier.includes('@')) {
+      guest = await Guest.findOne({ event: access.event, email: rawIdentifier.toLowerCase() });
+    }
+
+    // 3. Búsqueda por teléfono (últimos 10 dígitos o coincidencia exacta >= 7 dígitos)
+    if (!guest) {
+      const digits = normalizePhoneDigits(rawIdentifier);
+      if (digits.length >= 7) {
+        const candidates = await Guest.find({ event: access.event, phone: { $exists: true, $ne: '' } });
+        guest = candidates.find((candidate) => {
+          const stored = normalizePhoneDigits(candidate.phone);
+          if (!stored) return false;
+          if (digits.length >= 10 && stored.length >= 10) {
+            return stored.slice(-10) === digits.slice(-10);
+          }
+          return stored === digits;
+        }) || null;
+      }
     }
   }
 
@@ -516,6 +623,33 @@ exports.identifyGuest = asyncHandler(async (req, res) => {
     const error = new Error('No encontramos un pase con ese dato en la lista del evento. Verifica tu correo, teléfono o código QR.');
     error.statusCode = 404;
     throw error;
+  }
+
+  if (security.accessMode === 'specific_users' && !guestMatchesSpecificRules(guest, security.invitation?.rsvpSettings)) {
+    const error = new Error('Este portal está reservado para un grupo específico de invitados.');
+    error.statusCode = 403;
+    throw error;
+  }
+
+  // Si la invitación exige NIP y no se entró por enlace personal (?t=) ni por código QR del pase
+  if (security.requirePin && !matchedBySecretCode) {
+    if (!providedPin) {
+      const error = new Error('Ingresa tu NIP de acceso para verificar tu identidad.');
+      error.statusCode = 401;
+      throw error;
+    }
+    if (security.pinMode === 'individual') {
+      const expectedPin = String(guest.accessPin || '').trim();
+      if (!expectedPin || providedPin.toLowerCase() !== expectedPin.toLowerCase()) {
+        const error = new Error('El NIP ingresado no coincide con tu pase personal.');
+        error.statusCode = 401;
+        throw error;
+      }
+    } else if (security.eventPin && providedPin.toLowerCase() !== security.eventPin.toLowerCase()) {
+      const error = new Error('El NIP de acceso del evento es incorrecto.');
+      error.statusCode = 401;
+      throw error;
+    }
   }
 
   const updates = {};
@@ -556,9 +690,14 @@ exports.guestMe = asyncHandler(async (req, res) => {
   const access = await getActiveAccess(req.params.token);
   assertGuestPortalPermission(access);
 
-  const guest = await resolveOptionalPortalGuest(req, access.event);
+  const [security, guest] = await Promise.all([
+    resolveGuestPortalSecurity(access.event),
+    resolveOptionalPortalGuest(req, access.event)
+  ]);
+  assertGuestAllowedForPortal(security, guest);
+
   const deviceToken = extractDeviceToken(req);
-  const ownerQuery = buildGuestOrDeviceQuery(access.event, guest, deviceToken);
+  const ownerQuery = buildGuestOrDeviceQuery(access.event, guest, security.isRestricted ? '' : deviceToken);
 
   const [rsvp, albumUploads, songRequests, dedications, approvedAlbumAssets, publicDedications, publicSongs] = await Promise.all([
     guest ? Rsvp.findOne({ event: access.event, guest: guest._id }).sort('-updatedAt') : null,
@@ -592,11 +731,13 @@ exports.guestUploadAlbum = asyncHandler(async (req, res) => {
   const access = await getActiveAccess(req.params.token);
   assertGuestPortalPermission(access);
 
-  const [event, invitation, guest] = await Promise.all([
+  const [event, invitation, guest, security] = await Promise.all([
     Event.findById(access.event).select('_id owner title externalContent'),
     Invitation.findOne({ event: access.event }).sort('-publishedAt -createdAt').select('_id content.moderationSettings'),
-    resolveOptionalPortalGuest(req, access.event)
+    resolveOptionalPortalGuest(req, access.event),
+    resolveGuestPortalSecurity(access.event)
   ]);
+  assertGuestAllowedForPortal(security, guest);
   if (!event) {
     const error = new Error('Evento no encontrado');
     error.statusCode = 404;
@@ -650,9 +791,13 @@ exports.guestRemoveAlbum = asyncHandler(async (req, res) => {
   const access = await getActiveAccess(req.params.token);
   assertGuestPortalPermission(access);
 
-  const guest = await resolveOptionalPortalGuest(req, access.event);
+  const [security, guest] = await Promise.all([
+    resolveGuestPortalSecurity(access.event),
+    resolveOptionalPortalGuest(req, access.event)
+  ]);
+  assertGuestAllowedForPortal(security, guest);
   const deviceToken = extractDeviceToken(req);
-  const ownerQuery = buildGuestOrDeviceQuery(access.event, guest, deviceToken);
+  const ownerQuery = buildGuestOrDeviceQuery(access.event, guest, security.isRestricted ? '' : deviceToken);
   if (!ownerQuery) {
     const error = new Error('No se pudo verificar la propiedad de la fotografía');
     error.statusCode = 403;
@@ -686,6 +831,12 @@ exports.guestLookupSong = asyncHandler(async (req, res) => {
   const access = await getActiveAccess(req.params.token);
   assertGuestPortalPermission(access);
 
+  const [security, guest] = await Promise.all([
+    resolveGuestPortalSecurity(access.event),
+    resolveOptionalPortalGuest(req, access.event)
+  ]);
+  assertGuestAllowedForPortal(security, guest);
+
   const query = String(req.validated.body.query || '').trim();
   const video = query ? await searchYouTubeVideo(query) : null;
   res.json({ video, query });
@@ -695,11 +846,13 @@ exports.guestCreateSong = asyncHandler(async (req, res) => {
   const access = await getActiveAccess(req.params.token);
   assertGuestPortalPermission(access);
 
-  const [event, invitation, guest] = await Promise.all([
+  const [event, invitation, guest, security] = await Promise.all([
     Event.findById(access.event),
     Invitation.findOne({ event: access.event }).sort('-publishedAt -createdAt').select('_id content.songRequestSettings content.moderationSettings'),
-    resolveOptionalPortalGuest(req, access.event)
+    resolveOptionalPortalGuest(req, access.event),
+    resolveGuestPortalSecurity(access.event)
   ]);
+  assertGuestAllowedForPortal(security, guest);
   if (!event) {
     const error = new Error('Evento no encontrado');
     error.statusCode = 404;
@@ -799,9 +952,13 @@ exports.guestRemoveSong = asyncHandler(async (req, res) => {
   const access = await getActiveAccess(req.params.token);
   assertGuestPortalPermission(access);
 
-  const guest = await resolveOptionalPortalGuest(req, access.event);
+  const [security, guest] = await Promise.all([
+    resolveGuestPortalSecurity(access.event),
+    resolveOptionalPortalGuest(req, access.event)
+  ]);
+  assertGuestAllowedForPortal(security, guest);
   const deviceToken = extractDeviceToken(req);
-  const ownerQuery = buildGuestOrDeviceQuery(access.event, guest, deviceToken);
+  const ownerQuery = buildGuestOrDeviceQuery(access.event, guest, security.isRestricted ? '' : deviceToken);
   if (!ownerQuery) {
     const error = new Error('No se pudo verificar la propiedad de la solicitud');
     error.statusCode = 403;
@@ -821,11 +978,13 @@ exports.guestCreateDedication = asyncHandler(async (req, res) => {
   const access = await getActiveAccess(req.params.token);
   assertGuestPortalPermission(access);
 
-  const [event, invitation, guest] = await Promise.all([
+  const [event, invitation, guest, security] = await Promise.all([
     Event.findById(access.event).select('_id owner title externalContent'),
     Invitation.findOne({ event: access.event }).sort('-publishedAt -createdAt').select('_id content.dedicationSettings content.moderationSettings'),
-    resolveOptionalPortalGuest(req, access.event)
+    resolveOptionalPortalGuest(req, access.event),
+    resolveGuestPortalSecurity(access.event)
   ]);
+  assertGuestAllowedForPortal(security, guest);
   if (!event) {
     const error = new Error('Evento no encontrado');
     error.statusCode = 404;
@@ -884,9 +1043,13 @@ exports.guestUpdateDedication = asyncHandler(async (req, res) => {
   const access = await getActiveAccess(req.params.token);
   assertGuestPortalPermission(access);
 
-  const guest = await resolveOptionalPortalGuest(req, access.event);
+  const [security, guest] = await Promise.all([
+    resolveGuestPortalSecurity(access.event),
+    resolveOptionalPortalGuest(req, access.event)
+  ]);
+  assertGuestAllowedForPortal(security, guest);
   const deviceToken = extractDeviceToken(req);
-  const ownerQuery = buildGuestOrDeviceQuery(access.event, guest, deviceToken);
+  const ownerQuery = buildGuestOrDeviceQuery(access.event, guest, security.isRestricted ? '' : deviceToken);
   if (!ownerQuery) {
     const error = new Error('No se pudo verificar la propiedad de la dedicatoria');
     error.statusCode = 403;
@@ -921,9 +1084,13 @@ exports.guestRemoveDedication = asyncHandler(async (req, res) => {
   const access = await getActiveAccess(req.params.token);
   assertGuestPortalPermission(access);
 
-  const guest = await resolveOptionalPortalGuest(req, access.event);
+  const [security, guest] = await Promise.all([
+    resolveGuestPortalSecurity(access.event),
+    resolveOptionalPortalGuest(req, access.event)
+  ]);
+  assertGuestAllowedForPortal(security, guest);
   const deviceToken = extractDeviceToken(req);
-  const ownerQuery = buildGuestOrDeviceQuery(access.event, guest, deviceToken);
+  const ownerQuery = buildGuestOrDeviceQuery(access.event, guest, security.isRestricted ? '' : deviceToken);
   if (!ownerQuery) {
     const error = new Error('No se pudo verificar la propiedad de la dedicatoria');
     error.statusCode = 403;

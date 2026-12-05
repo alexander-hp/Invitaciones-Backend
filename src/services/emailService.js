@@ -1,6 +1,6 @@
 const nodemailer = require('nodemailer');
 const env = require('../config/env');
-const { customMessageRows, replaceGuestPlaceholders, resolveActivePin } = require('./guestMessageBody');
+const { customMessageRows, personalizeExternalUrlForGuest, replaceGuestPlaceholders, resolveActivePin } = require('./guestMessageBody');
 
 function isEmailConfigured() {
   return Boolean((env.smtpHost || env.smtpService) && env.emailFrom);
@@ -367,13 +367,14 @@ function messageSubject(type, event, customSubject, externalLinkLabel) {
 function buildGuestMessage({ guest, event, invitation, publicUrl, type = 'invitation', messageBody, externalUrl, externalLinkLabel }) {
   const isExternalLink = type === 'external_link';
   const activePin = isExternalLink ? '' : resolveActivePin(invitation, guest);
-  const formattedExternalLink = externalUrl
-    ? (externalLinkLabel?.trim() ? `${externalLinkLabel.trim()}: ${externalUrl}` : externalUrl)
+  const resolvedExternalUrl = isExternalLink ? personalizeExternalUrlForGuest(externalUrl, guest) : externalUrl;
+  const formattedExternalLink = resolvedExternalUrl
+    ? (externalLinkLabel?.trim() ? `${externalLinkLabel.trim()}: ${resolvedExternalUrl}` : resolvedExternalUrl)
     : '';
   const links = isExternalLink
     ? [formattedExternalLink || publicUrl].filter(Boolean)
     : [publicUrl].filter(Boolean);
-  const customRows = customMessageRows({ guest, messageBody, links, activePin, externalUrl: externalUrl || '' });
+  const customRows = customMessageRows({ guest, messageBody, links, activePin, externalUrl: resolvedExternalUrl || '' });
   if (customRows) return customRows;
   const eventTitle = event?.title || invitation?.content?.headline || 'nuestro evento';
   const date = eventDateText(event);
@@ -443,7 +444,8 @@ function buildGuestEmailHtml({ guest, event, invitation, publicUrl, type = 'invi
   const guestName = escapeHtml(guest?.name || 'Invitado');
   const dateStr = escapeHtml(eventDateText(event));
   const locationStr = escapeHtml(eventLocationText(event));
-  const targetUrl = (isExternalLink && externalUrl) ? externalUrl : publicUrl;
+  const resolvedExternalUrl = isExternalLink ? personalizeExternalUrlForGuest(externalUrl, guest) : externalUrl;
+  const targetUrl = (isExternalLink && resolvedExternalUrl) ? resolvedExternalUrl : publicUrl;
   const htmlPublicUrl = escapeHtml(targetUrl || '');
   const tableStr = escapeHtml(guest?.tableName || '');
   const seatStr = escapeHtml(guest?.seatLabel || '');
@@ -484,7 +486,7 @@ function buildGuestEmailHtml({ guest, event, invitation, publicUrl, type = 'invi
   }
 
   if (customBody?.trim()) {
-    const resolvedBody = replaceGuestPlaceholders(customBody.trim(), guest, { activePin: pinVal, externalUrl: externalUrl || '' });
+    const resolvedBody = replaceGuestPlaceholders(customBody.trim(), guest, { activePin: pinVal, externalUrl: resolvedExternalUrl || '' });
     messageBody = escapeHtml(resolvedBody).replace(/\r?\n/g, '<br>');
   }
 

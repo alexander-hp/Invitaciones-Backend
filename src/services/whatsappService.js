@@ -1,7 +1,7 @@
 const crypto = require('crypto');
 const env = require('../config/env');
 const WhatsAppMessageLog = require('../models/WhatsAppMessageLog');
-const { customMessageRows, resolveActivePin } = require('./guestMessageBody');
+const { customMessageRows, personalizeExternalUrlForGuest, resolveActivePin } = require('./guestMessageBody');
 
 const TEMPLATE_BY_TYPE = {
   invitation: 'invitation_link',
@@ -134,13 +134,14 @@ function eventLocationText(event) {
 function buildText({ guest, event, invitation, type, text, messageBody, externalUrl, externalLinkLabel }) {
   const isExternalLink = type === 'external_link';
   const activePin = isExternalLink ? '' : resolveActivePin(invitation, guest);
-  const formattedExternalLink = externalUrl
-    ? (externalLinkLabel?.trim() ? `${externalLinkLabel.trim()}: ${externalUrl}` : externalUrl)
+  const resolvedExternalUrl = isExternalLink ? personalizeExternalUrlForGuest(externalUrl, guest) : externalUrl;
+  const formattedExternalLink = resolvedExternalUrl
+    ? (externalLinkLabel?.trim() ? `${externalLinkLabel.trim()}: ${resolvedExternalUrl}` : resolvedExternalUrl)
     : '';
   const links = isExternalLink
     ? [formattedExternalLink].filter(Boolean)
     : messageLinks(event, invitation, guest);
-  const customRows = customMessageRows({ guest, messageBody, links, activePin, externalUrl: externalUrl || '' });
+  const customRows = customMessageRows({ guest, messageBody, links, activePin, externalUrl: resolvedExternalUrl || '' });
   if (customRows) return customRows.join('\n\n');
   if (text) return text;
   const title = event?.title || invitation?.content?.headline || 'nuestro evento';

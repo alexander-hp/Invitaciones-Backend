@@ -38,9 +38,11 @@ router.post('/:token/song-requests', validate(z.object({
 // Rutas del Portal de Invitado (guest_portal)
 router.post('/:token/guest/identify', validate(z.object({
   body: z.object({
-    identifier: z.string().min(2).max(160),
-    deviceToken: z.string().max(120).optional()
-  }).strict()
+    identifier: z.string().max(160).optional().or(z.literal('')),
+    pin: z.string().max(40).optional().or(z.literal('')),
+    guestToken: z.string().max(160).optional().or(z.literal('')),
+    deviceToken: z.string().max(120).optional().or(z.literal(''))
+  }).strict().refine((b) => Boolean((b.identifier || '').trim() || (b.guestToken || '').trim()), 'Ingresa tu correo, teléfono, código QR o enlace personal')
 })), controller.identifyGuest);
 
 router.get('/:token/guest/me', controller.guestMe);
