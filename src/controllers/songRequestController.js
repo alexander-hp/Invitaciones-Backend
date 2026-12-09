@@ -1,9 +1,11 @@
+const User = require('../models/User');
 const Event = require('../models/Event');
 const Guest = require('../models/Guest');
 const Invitation = require('../models/Invitation');
 const SongRequest = require('../models/SongRequest');
 const asyncHandler = require('../utils/asyncHandler');
 const { requireEventAccess } = require('../utils/eventAccess');
+const { assertEffectivePlanFeature } = require('../config/plans');
 const { initialModerationStatus, notifyReviewStatus } = require('../utils/moderation');
 const { deriveSongPriority, decorateSongRequest, orderSongRequests } = require('../utils/songQueue');
 const { logEventActivity } = require('../services/eventLogService');
@@ -72,13 +74,16 @@ function normalizeSongLookup({ query, url, sourceUrl, title, artist }) {
   };
 }
 
-async function findEventWithSongAccess(eventId, user) {
-  const { event } = await requireEventAccess({
+async function findEventWithSongAccess(eventId, user, requireFeature = false) {
+  const { event, ownerPlanUser } = await requireEventAccess({
     eventId,
     user,
     permission: 'manage_songs',
-    select: '_id owner title externalContent'
+    select: '_id owner title plan planExpiresAt externalContent'
   });
+  if (requireFeature) {
+    assertEffectivePlanFeature(ownerPlanUser, event, 'dj', 'La Cabina DJ y peticiones musicales están disponibles desde el plan Signature');
+  }
   return event;
 }
 
@@ -107,7 +112,7 @@ exports.promotionOptions = asyncHandler(async (req, res) => {
 
 exports.create = asyncHandler(async (req, res) => {
   console.log(`[SongRequestController:create] Recibiendo petición de canción para eventId=${req.params.eventId}`, req.body);
-  const event = await findEventWithSongAccess(req.params.eventId, req.user);
+  const event = await findEventWithSongAccess(req.params.eventId, req.user, true);
 
   const songData = normalizeSongLookup(req.validated?.body || req.body);
   const status = req.body.status || 'approved';
@@ -155,7 +160,7 @@ exports.create = asyncHandler(async (req, res) => {
 
 exports.update = asyncHandler(async (req, res) => {
   console.log(`[SongRequestController:update] Actualizando canción requestId=${req.params.songRequestId} en eventId=${req.params.eventId}`, req.body);
-  const event = await findEventWithSongAccess(req.params.eventId, req.user);
+  const event = await findEventWithSongAccess(req.params.eventId, req.user, true);
   const update = {};
   if (req.validated.body.status) {
     update.status = req.validated.body.status;
@@ -356,7 +361,7 @@ async function searchYouTubeVideo(query) {
 }
 
 exports.lookupYouTube = asyncHandler(async (req, res) => {
-  await findEventWithSongAccess(req.params.eventId, req.user);
+  await findEventWithSongAccess(req.params.eventId, req.user, true);
   const query = (req.body?.query || req.query?.query || [req.body?.artist, req.body?.title].filter(Boolean).join(' ')).trim();
   const video = await searchYouTubeVideo(query);
   res.json({ video, query });
@@ -378,6 +383,8 @@ exports.createPublicByInvitation = asyncHandler(async (req, res) => {
     error.statusCode = 404;
     throw error;
   }
+  const owner = await User.findById(invitation.owner || event.owner).select('plan subscriptionPlan subscriptionStatus subscriptionCurrentPeriodEnd');
+  assertEffectivePlanFeature(owner, event, 'song_requests', 'Las peticiones musicales están disponibles desde el plan Signature');
 
   const songSettings = invitation.content?.songRequestSettings || event.externalContent?.songRequestSettings || {};
   if (songSettings.enabled === false) {

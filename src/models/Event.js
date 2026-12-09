@@ -23,6 +23,12 @@ const eventSchema = new mongoose.Schema({
     brandLabel: { type: String, trim: true },
     welcomeMessage: { type: String, trim: true }
   },
+  guestPortalSettings: {
+    albumEnabled: { type: Boolean },
+    songsEnabled: { type: Boolean },
+    dedicationsEnabled: { type: Boolean },
+    passEnabled: { type: Boolean }
+  },
   externalContent: {
     coverImageUrl: { type: String, trim: true },
     heroImageUrl: { type: String, trim: true },
@@ -151,7 +157,12 @@ const eventSchema = new mongoose.Schema({
     mapUrl: String
   },
   agenda: [{ time: String, title: String, description: String }],
-  plan: { type: String, enum: ['free', 'event', 'event_12m', 'external_dashboard_12m'], default: 'free', index: true },
+  plan: {
+    type: String,
+    enum: ['free', 'essential', 'signature', 'experience', 'event', 'event_12m', 'external_dashboard_12m'],
+    default: 'free',
+    index: true
+  },
   planActivatedAt: Date,
   planExpiresAt: Date,
   status: { type: String, enum: ['draft', 'published', 'archived'], default: 'draft' }

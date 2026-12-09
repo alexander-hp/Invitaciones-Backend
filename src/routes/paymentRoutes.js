@@ -6,7 +6,23 @@ const { validate, z } = require('../utils/validate');
 const router = express.Router();
 
 const checkoutBody = z.object({
-  package: z.enum(['event', 'pro', 'basic', 'premium', 'organizer', 'event_12m', 'external_dashboard_12m', 'planner_pro_monthly', 'planner_pro_yearly']),
+  package: z.enum([
+    'essential',
+    'signature',
+    'experience',
+    'planner_studio_monthly',
+    'planner_studio_yearly',
+    'planner_pro_monthly',
+    'planner_pro_yearly',
+    'external_dashboard_12m',
+    'studio',
+    'event',
+    'pro',
+    'basic',
+    'premium',
+    'organizer',
+    'event_12m'
+  ]),
   event: z.string().min(12).optional(),
   billingCycle: z.enum(['monthly', 'yearly']).optional(),
   invitation: z.string().min(12).optional()

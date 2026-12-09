@@ -36,7 +36,7 @@ async function getActiveToken(token) {
 
 exports.createLink = asyncHandler(async (req, res) => {
   const { event, ownerPlanUser } = await requireEventAccess({ eventId: req.params.eventId, user: req.user, permission: 'check_in', select: '_id title plan planExpiresAt' });
-  assertEffectivePlanFeature(ownerPlanUser, event, 'checkIn', 'El check-in con QR requiere Evento Individual o Pro');
+  assertEffectivePlanFeature(ownerPlanUser, event, 'qr_checkin', 'El Check-in con QR está disponible desde el plan Essential');
 
   const token = crypto.randomBytes(24).toString('hex');
   const days = Number(req.validated.body.days || 7);

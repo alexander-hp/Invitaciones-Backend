@@ -453,7 +453,7 @@ exports.whatsappPassImage = asyncHandler(async (req, res) => {
 
 exports.sendWhatsApp = asyncHandler(async (req, res) => {
   const { guest, event, ownerPlanUser } = await requireGuestAccess(req.params.id, req.user);
-  assertEffectivePlanFeature(ownerPlanUser, event, 'whatsappMessaging', 'El envio de WhatsApp requiere Evento Individual o Pro');
+  assertEffectivePlanFeature(ownerPlanUser, event, 'orchestrator', 'El orquestador de WhatsApp automatizado está disponible desde el plan Essential');
   const type = req.validated.body.messageType;
   const externalUrl = req.validated.body.externalUrl;
   const externalLinkLabel = req.validated.body.externalLinkLabel;
@@ -578,7 +578,7 @@ exports.sendWhatsAppBulk = asyncHandler(async (req, res) => {
     throw error;
   }
   const { event, ownerPlanUser } = await requireGuestEventAccess(req.params.eventId, req.user);
-  assertEffectivePlanFeature(ownerPlanUser, event, 'whatsappBulk', 'El envio masivo por WhatsApp requiere plan Pro');
+  assertEffectivePlanFeature(ownerPlanUser, event, 'campaigns', 'Las campañas y envíos masivos por WhatsApp están disponibles desde el plan Essential');
   const type = req.validated.body.messageType;
   const externalUrl = req.validated.body.externalUrl;
   const externalLinkLabel = req.validated.body.externalLinkLabel;
@@ -838,7 +838,7 @@ exports.importGuests = asyncHandler(async (req, res) => {
 
 exports.exportGuests = asyncHandler(async (req, res) => {
   const { event, ownerPlanUser } = await requireGuestEventAccess(req.params.eventId, req.user);
-  assertEffectivePlanFeature(ownerPlanUser, event, 'exportData', 'La exportacion de datos requiere Evento Individual o Pro');
+  assertEffectivePlanFeature(ownerPlanUser, event, 'export_guests', 'La exportación de datos no está incluida en tu plan actual');
 
   const guests = await Guest.find({ owner: event.owner, event: event._id, ...buildGuestFilters(req.query) }).sort('name').lean();
   const rsvps = await Rsvp.find({ event: event._id, guest: { $in: guests.map((guest) => guest._id) } }).lean();

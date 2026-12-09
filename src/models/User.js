@@ -1,4 +1,4 @@
-﻿const mongoose = require('mongoose');
+const mongoose = require('mongoose');
 const bcrypt = require('bcryptjs');
 
 const userSchema = new mongoose.Schema({
@@ -18,8 +18,8 @@ const userSchema = new mongoose.Schema({
     connectedAt: { type: Date, default: Date.now }
   }],
   avatarUrl: { type: String, trim: true },
-  plan: { type: String, enum: ['free', 'event', 'pro', 'basic', 'premium', 'organizer'], default: 'free' },
-  subscriptionPlan: { type: String, enum: ['planner_pro_monthly', 'planner_pro_yearly'] },
+  plan: { type: String, enum: ['free', 'essential', 'signature', 'experience', 'studio', 'planner_studio', 'event', 'pro', 'basic', 'premium', 'organizer'], default: 'free' },
+  subscriptionPlan: { type: String, enum: ['planner_studio_monthly', 'planner_studio_yearly', 'planner_pro_monthly', 'planner_pro_yearly'] },
   subscriptionStatus: { type: String, enum: ['inactive', 'active', 'trialing', 'past_due', 'canceled', 'unpaid', 'incomplete'], default: 'inactive', index: true },
   stripeCustomerId: { type: String, index: true },
   stripeSubscriptionId: { type: String, index: true },

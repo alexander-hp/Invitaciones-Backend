@@ -255,7 +255,7 @@ exports.createUploadUrl = asyncHandler(async (req, res) => {
     throw error;
   }
   if (folder === 'whatsapp-media') {
-    assertEffectivePlanFeature(ownerPlanUser, event, 'whatsappMedia', 'La media para WhatsApp requiere Evento Individual o Pro');
+    assertEffectivePlanFeature(ownerPlanUser, event, 'attachments', 'Los archivos adjuntos en mensajería están disponibles desde el plan Essential');
   }
 
   const safeName = fileName.replace(/[^a-zA-Z0-9._-]/g, '-');
@@ -335,7 +335,7 @@ exports.trackWebImage = asyncHandler(async (req, res) => {
 
 exports.createWhatsAppMedia = asyncHandler(async (req, res) => {
   const { event, ownerPlanUser } = await requireEventAccess({ eventId: req.params.eventId, user: req.user, permission: 'manage_guests', select: '_id plan planExpiresAt' });
-  assertEffectivePlanFeature(ownerPlanUser, event, 'whatsappMedia', 'La media para WhatsApp requiere Evento Individual o Pro');
+  assertEffectivePlanFeature(ownerPlanUser, event, 'attachments', 'Los archivos adjuntos en mensajería están disponibles desde el plan Essential');
 
   const payload = req.validated.body;
   const asset = await WhatsAppMediaAsset.create({
@@ -355,7 +355,7 @@ exports.createWhatsAppMedia = asyncHandler(async (req, res) => {
 
 exports.listWhatsAppMedia = asyncHandler(async (req, res) => {
   const { event, ownerPlanUser } = await requireEventAccess({ eventId: req.params.eventId, user: req.user, permission: 'manage_guests', select: '_id plan planExpiresAt' });
-  assertEffectivePlanFeature(ownerPlanUser, event, 'whatsappMedia', 'La media para WhatsApp requiere Evento Individual o Pro');
+  assertEffectivePlanFeature(ownerPlanUser, event, 'attachments', 'Los archivos adjuntos en mensajería están disponibles desde el plan Essential');
 
   const assets = await WhatsAppMediaAsset.find({ owner: event.owner, event: event._id, active: true }).sort('-createdAt');
   res.json({ assets });
@@ -363,7 +363,7 @@ exports.listWhatsAppMedia = asyncHandler(async (req, res) => {
 
 exports.deleteWhatsAppMedia = asyncHandler(async (req, res) => {
   const { event, ownerPlanUser } = await requireEventAccess({ eventId: req.params.eventId, user: req.user, permission: 'manage_guests', select: '_id plan planExpiresAt' });
-  assertEffectivePlanFeature(ownerPlanUser, event, 'whatsappMedia', 'La media para WhatsApp requiere Evento Individual o Pro');
+  assertEffectivePlanFeature(ownerPlanUser, event, 'attachments', 'Los archivos adjuntos en mensajería están disponibles desde el plan Essential');
   const asset = await WhatsAppMediaAsset.findOneAndUpdate(
     { _id: req.params.assetId, event: event._id, owner: event.owner },
     { active: false },

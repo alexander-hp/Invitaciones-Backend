@@ -567,7 +567,7 @@ exports.listByEvent = asyncHandler(async (req, res) => {
 
 exports.exportByEvent = asyncHandler(async (req, res) => {
   const { event, ownerPlanUser } = await requireEventAccess({ eventId: req.params.eventId, user: req.user, permission: 'manage_guests', select: '_id plan planExpiresAt' });
-  assertEffectivePlanFeature(ownerPlanUser, event, 'exportData', 'La exportacion de RSVP requiere Evento Individual o Pro');
+  assertEffectivePlanFeature(ownerPlanUser, event, 'export_guests', 'La exportación de RSVP no está incluida en tu plan actual');
 
   const rsvps = await Rsvp.find({ event: event._id }).sort('-createdAt').lean();
   const rows = [

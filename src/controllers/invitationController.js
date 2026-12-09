@@ -339,7 +339,7 @@ async function assertInvitationPlanLimits(user, event, payload) {
     throw error;
   }
   if (payload.content?.musicUrl && !limits.music) {
-    const error = new Error('La musica requiere Evento Individual o Pro');
+    const error = new Error('La música de fondo no está incluida en tu plan actual');
     error.statusCode = 402;
     throw error;
   }
@@ -353,19 +353,19 @@ async function assertInvitationPlanLimits(user, event, payload) {
     ).filter(Boolean)
     : [];
   if (secMusicValues.length && !limits.music) {
-    const error = new Error('La musica por seccion requiere Evento Individual o Pro');
+    const error = new Error('La música por sección no está incluida en tu plan actual');
     error.statusCode = 402;
     throw error;
   }
   if (payload.content?.hideBranding && !limits.whiteLabel) {
-    const error = new Error('Ocultar la marca KyndraSoft requiere plan Pro');
+    const error = new Error('Ocultar la marca Velisse está incluido desde el plan Signature');
     error.statusCode = 402;
     throw error;
   }
   if (payload.template) {
     const template = await Template.findById(payload.template).select('tier');
     if (template?.tier === 'premium' && !limits.premiumTemplates) {
-      const error = new Error('Las plantillas premium requieren Evento Individual o Pro');
+      const error = new Error('Las plantillas premium no están incluidas en tu plan actual');
       error.statusCode = 402;
       throw error;
     }
@@ -460,14 +460,24 @@ exports.create = asyncHandler(async (req, res) => {
 
 exports.update = asyncHandler(async (req, res) => {
   const currentInvitation = await Invitation.findOne({ _id: req.params.id, owner: req.user._id })
-    .select('_id event status content publishedContent');
+    .select('_id event slug status content publishedContent');
   if (!currentInvitation) {
     const error = new Error('Invitacion no encontrada');
     error.statusCode = 404;
     throw error;
   }
-  const event = await Event.findOne({ _id: currentInvitation.event, owner: req.user._id }).select('_id plan date time createdAt');
+  const event = await Event.findOne({ _id: currentInvitation.event, owner: req.user._id }).select('_id plan planExpiresAt date time createdAt');
   await assertInvitationPlanLimits(req.user, event, req.validated.body);
+  if (req.validated.body.slug && req.validated.body.slug !== currentInvitation.slug) {
+    const limits = getEffectivePlanLimits(req.user, event);
+    if (!limits.custom_slug) {
+      const error = new Error('La URL personalizada está disponible desde el plan Essential');
+      error.statusCode = 402;
+      error.code = 'PLAN_UPGRADE_REQUIRED';
+      error.feature = 'custom_slug';
+      throw error;
+    }
+  }
   const updatePayload = { ...req.validated.body };
   if (currentInvitation.status === 'published' && req.validated.body.content) {
     if (!currentInvitation.publishedContent) {

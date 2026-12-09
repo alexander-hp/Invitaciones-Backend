@@ -1,3 +1,4 @@
+const User = require('../models/User');
 const Dedication = require('../models/Dedication');
 const Event = require('../models/Event');
 const Guest = require('../models/Guest');
@@ -6,6 +7,7 @@ const asyncHandler = require('../utils/asyncHandler');
 const { verifyGuestSession, verifyGuestSessionForEvent } = require('../utils/guestSession');
 const { initialModerationStatus, notifyReviewStatus } = require('../utils/moderation');
 const { requireEventAccess } = require('../utils/eventAccess');
+const { assertEffectivePlanFeature } = require('../config/plans');
 const { logEventActivity } = require('../services/eventLogService');
 
 function normalizeEmail(email) {
@@ -75,6 +77,8 @@ exports.listExternalPublic = asyncHandler(async (req, res) => {
 
 exports.createExternalPublic = asyncHandler(async (req, res) => {
   const event = await getPublicExternalEvent(req.params.portalSlug);
+  const owner = await User.findById(event.owner).select('plan subscriptionPlan subscriptionStatus subscriptionCurrentPeriodEnd');
+  assertEffectivePlanFeature(owner, event, 'dedications', 'El módulo de dedicatorias está disponible desde el plan Essential');
   let guest = null;
   if (req.get('authorization')) {
     const session = await verifyGuestSession(req, req.params.portalSlug);
@@ -135,6 +139,11 @@ exports.createInvitationPublic = asyncHandler(async (req, res) => {
     error.statusCode = 404;
     throw error;
   }
+  const [owner, event] = await Promise.all([
+    User.findById(invitation.owner).select('plan subscriptionPlan subscriptionStatus subscriptionCurrentPeriodEnd'),
+    Event.findById(invitation.event).select('_id plan planExpiresAt')
+  ]);
+  assertEffectivePlanFeature(owner, event, 'dedications', 'El módulo de dedicatorias está disponible desde el plan Essential');
   const guest = req.publicGuest || null;
   const status = initialModerationStatus({
     guest,
@@ -214,7 +223,8 @@ exports.listAdmin = asyncHandler(async (req, res) => {
 });
 
 exports.updateAdmin = asyncHandler(async (req, res) => {
-  const { event } = await requireEventAccess({ eventId: req.params.eventId, user: req.user, permission: 'review_dedications', select: '_id externalContent' });
+  const { event, ownerPlanUser } = await requireEventAccess({ eventId: req.params.eventId, user: req.user, permission: 'review_dedications', select: '_id plan planExpiresAt externalContent' });
+  assertEffectivePlanFeature(ownerPlanUser, event, 'dedications', 'El módulo de dedicatorias está disponible desde el plan Essential');
   const dedication = await Dedication.findOneAndUpdate(
     { _id: req.params.dedicationId, event: event._id },
     { status: req.validated.body.status, reviewedAt: new Date() },

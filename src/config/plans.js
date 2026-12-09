@@ -1,196 +1,480 @@
+const COMMERCIAL_CATALOG = {
+  schema: 'velisse.commercial-proposal',
+  version: 1,
+  revision: '07 dic 2026 · propuesta de lanzamiento',
+  addons: [
+    { id: 'white_label', name: 'Ocultar marca Velisse', price: 20 },
+    { id: 'extra_guests', name: '100 invitados adicionales', price: 49 },
+    { id: 'extra_photos', name: '1,000 fotografías adicionales', price: 79 },
+    { id: 'dj', name: 'Cabina DJ', price: 49 },
+    { id: 'premium_template', name: 'Plantilla premium', price: 49 },
+    { id: 'extra_collaborators', name: '5 colaboradores adicionales', price: 29 },
+    { id: 'extension', name: 'Extensión de vigencia de 6 meses', price: 49 }
+  ],
+  otherProducts: [
+    { id: 'album_basic', name: 'Álbum independiente básico', price: 99, unit: 'Precio por producto' },
+    { id: 'album_large', name: 'Álbum de 2,000 fotos', price: 199, unit: 'Precio por producto' },
+    { id: 'external_dashboard', name: 'Dashboard externo', price: 199, unit: 'Precio por evento' },
+    { id: 'assistance', name: 'Configuración asistida de 30 min', price: 199, unit: 'Servicio' },
+    { id: 'custom_design', name: 'Diseño profesional desde cero', price: 999, unit: 'Desde' },
+    { id: 'renewal', name: 'Renovación anual', price: 89, unit: 'Por evento / año' }
+  ],
+  planner: [
+    {
+      id: 'studio',
+      name: 'Planner Studio',
+      monthly: 399,
+      annual: 3990,
+      newEvents: 3,
+      activeEvents: 10,
+      collaborators: 3,
+      features: 'Herramientas Signature · marca blanca'
+    },
+    {
+      id: 'pro',
+      name: 'Planner Pro',
+      monthly: 799,
+      annual: 7990,
+      newEvents: 8,
+      activeEvents: 25,
+      collaborators: 10,
+      features: 'Herramientas Experience · API REST e integraciones'
+    }
+  ],
+  concierge: {
+    price: 999,
+    description: 'Personalización sobre plantilla, configuración del evento, importación de invitados y dos rondas de ajustes.'
+  }
+};
+
+function buildLimits(overrides = {}) {
+  const base = {
+    // 1. Diseño y personalización
+    standard_templates: true,
+    premium_templates: true,
+    community_templates: true,
+    invitation_editor: true,
+    vip_editor: false,
+    access_editor: false,
+    registration_editor: false,
+    device_preview: true,
+    design_history: 3,
+    custom_slug: false,
+    white_label: false,
+    white_label_extra_available: false,
+    ai_generations: 0,
+    gallery_photos: 20,
+
+    // 2. Secciones de la invitación
+    story: true,
+    maps: true,
+    itinerary: true,
+    dress_code: true,
+    rsvp: true,
+    gifts: true,
+    digital_envelope: true,
+    lodging: true,
+    gallery: true,
+    music: true,
+    private_access: false,
+    self_registration: false,
+    collective_album: false,
+    dedications: false,
+    song_requests: false,
+
+    // 3. Gestión de invitados y logística
+    guests: 25,
+    import_guests: true,
+    export_guests: true,
+    pin: false,
+    vip_passes: false,
+    bulk_passes: false,
+    qr_checkin: false,
+    tables: false,
+    auto_seating: false,
+    seating_chart: false,
+    multi_floor: false,
+    table_qr: false,
+    export_chart: false,
+    collaborators: 0,
+    external_access: 1,
+    audit_log: false,
+
+    // 4. Álbum colectivo y experiencia
+    album_photos: 20,
+    album_storage: '100 MB',
+    albumStorageBytes: 100 * 1024 * 1024,
+    photo_moderation: true,
+    swipe_moderation: false,
+    themed_albums: false,
+    carousel: true,
+    grid: false,
+    live_slideshow: false,
+    memory_book: false,
+    guest_photo_search: false,
+    dj: false,
+    youtube: false,
+
+    // 5. Comunicación y automatizaciones
+    manual_whatsapp: true,
+    orchestrator: false,
+    automation_capacity: 0,
+    send_vip: false,
+    campaigns: false,
+    reminders: true,
+    delivery_tracking: false,
+    attachments: false,
+    emails: 25,
+
+    // 6. Integraciones y servicios profesionales
+    external_portal: false,
+    widgets: false,
+    custom_html: false,
+    rest_api: false,
+    integration_tokens: false,
+    maxIntegrationTokens: 0,
+    integration_ai: false,
+    tutorial: true,
+    help_center: true,
+    tech_support: true,
+    priority_support: false,
+    validity: '30 días',
+
+    ...overrides
+  };
+
+  // CamelCase aliases for backward compatibility across controllers & frontend
+  return {
+    ...base,
+    galleryImages: base.gallery_photos,
+    premiumTemplates: Boolean(base.premium_templates),
+    exportData: Boolean(base.export_guests),
+    whatsappMessaging: Boolean(base.orchestrator),
+    whatsappBulk: Boolean(base.orchestrator && base.campaigns),
+    whatsappMedia: Boolean(base.attachments),
+    checkIn: Boolean(base.qr_checkin),
+    seating: Boolean(base.tables),
+    guestAlbum: Boolean(base.collective_album),
+    externalDashboard: Boolean(base.external_portal),
+    customDomain: Boolean(base.custom_slug),
+    whiteLabel: base.white_label === true
+  };
+}
+
+const FREE_LIMITS = buildLimits({});
+
+const ESSENTIAL_LIMITS = buildLimits({
+  vip_editor: true,
+  access_editor: true,
+  registration_editor: true,
+  design_history: 10,
+  custom_slug: true,
+  white_label: false,
+  white_label_extra_available: true,
+  ai_generations: 0,
+  gallery_photos: 50,
+
+  private_access: true,
+  self_registration: true,
+  collective_album: true,
+  dedications: true,
+  song_requests: false,
+
+  guests: 100,
+  pin: true,
+  vip_passes: true,
+  bulk_passes: true,
+  qr_checkin: true,
+  tables: true,
+  auto_seating: true,
+  seating_chart: true,
+  multi_floor: false,
+  table_qr: true,
+  export_chart: true,
+  collaborators: 1,
+  external_access: 3,
+  audit_log: false,
+
+  album_photos: 100,
+  album_storage: '250 MB',
+  albumStorageBytes: 250 * 1024 * 1024,
+  swipe_moderation: true,
+  themed_albums: true,
+  grid: true,
+  live_slideshow: true,
+  memory_book: true,
+  guest_photo_search: true,
+  dj: false,
+  youtube: false,
+
+  orchestrator: true,
+  automation_capacity: 500,
+  send_vip: true,
+  campaigns: true,
+  delivery_tracking: true,
+  attachments: true,
+  emails: 500,
+
+  external_portal: true,
+  widgets: true,
+  custom_html: true,
+  rest_api: true,
+  integration_tokens: 'Limitado',
+  maxIntegrationTokens: 2,
+  integration_ai: true,
+  priority_support: false,
+  validity: '6 meses'
+});
+
+const SIGNATURE_LIMITS = buildLimits({
+  ...ESSENTIAL_LIMITS,
+  design_history: 30,
+  white_label: true,
+  white_label_extra_available: false,
+  ai_generations: 2,
+  gallery_photos: 200,
+
+  song_requests: true,
+
+  guests: 300,
+  multi_floor: true,
+  collaborators: 5,
+  external_access: 10,
+  audit_log: true,
+
+  album_photos: 750,
+  album_storage: '2 GB',
+  albumStorageBytes: 2048 * 1024 * 1024,
+  dj: true,
+  youtube: true,
+
+  automation_capacity: 2000,
+  emails: 2000,
+
+  integration_tokens: 'Limitado',
+  maxIntegrationTokens: 5,
+  priority_support: true,
+  validity: '12 meses'
+});
+
+const EXPERIENCE_LIMITS = buildLimits({
+  ...SIGNATURE_LIMITS,
+  design_history: 100,
+  ai_generations: 5,
+  gallery_photos: 500,
+
+  guests: 1000,
+  collaborators: 15,
+  external_access: 30,
+
+  album_photos: 2500,
+  album_storage: '5 GB',
+  albumStorageBytes: 5120 * 1024 * 1024,
+
+  automation_capacity: 5000,
+  emails: 5000,
+
+  integration_tokens: true,
+  maxIntegrationTokens: 50,
+  priority_support: true,
+  validity: '12 meses'
+});
+
 const PLAN_DEFINITIONS = {
   free: {
     key: 'free',
-    name: 'Free Demo',
+    name: 'Free',
+    description: 'Captación de clientes',
     amount: 0,
     billingType: 'free',
     scope: 'event',
+    tierRank: 0,
+    durationDays: 30,
     durationMonths: 0,
     stripePackage: null,
     stripePriceEnv: null,
-    limits: {
-      guests: 25,
-      galleryImages: 3,
-      music: false,
-      premiumTemplates: false,
-      exportData: false,
-      whatsappMessaging: false,
-      whatsappBulk: false,
-      whatsappMedia: false,
-      checkIn: false,
-      seating: false,
-      guestAlbum: false,
-      customDomain: false,
-      whiteLabel: false
-    }
+    limits: FREE_LIMITS
   },
-  event: {
-    key: 'event',
-    name: 'Evento Individual',
-    amount: 49900,
+  essential: {
+    key: 'essential',
+    name: 'Essential',
+    description: 'Celebraciones pequeñas',
+    amount: 9900,
     billingType: 'one_time',
     scope: 'event',
-    durationMonths: 12,
-    stripePackage: 'event',
-    stripePriceEnv: 'STRIPE_PRICE_EVENT_12M',
-    limits: {
-      guests: 200,
-      galleryImages: 20,
-      music: true,
-      premiumTemplates: true,
-      exportData: true,
-      whatsappMessaging: true,
-      whatsappBulk: false,
-      whatsappMedia: true,
-      checkIn: true,
-      seating: true,
-      guestAlbum: true,
-      customDomain: false,
-      whiteLabel: false
-    }
+    tierRank: 1,
+    durationMonths: 6,
+    stripePackage: 'essential',
+    stripePriceEnv: 'STRIPE_PRICE_ESSENTIAL_6M',
+    limits: ESSENTIAL_LIMITS
   },
-  event_12m: {
-    key: 'event_12m',
-    name: 'Evento Individual',
-    amount: 49900,
+  signature: {
+    key: 'signature',
+    name: 'Signature',
+    description: 'Bodas, XV años y graduaciones',
+    amount: 24900,
     billingType: 'one_time',
     scope: 'event',
+    tierRank: 2,
     durationMonths: 12,
-    stripePackage: 'event_12m',
-    stripePriceEnv: 'STRIPE_PRICE_EVENT_12M',
-    limits: {
-      guests: 200,
-      galleryImages: 20,
-      music: true,
-      premiumTemplates: true,
-      exportData: true,
-      whatsappMessaging: true,
-      whatsappBulk: false,
-      whatsappMedia: true,
-      checkIn: true,
-      seating: true,
-      guestAlbum: true,
-      externalDashboard: false,
-      customDomain: false,
-      whiteLabel: false
-    }
+    stripePackage: 'signature',
+    stripePriceEnv: 'STRIPE_PRICE_SIGNATURE_12M',
+    limits: SIGNATURE_LIMITS
+  },
+  experience: {
+    key: 'experience',
+    name: 'Experience',
+    description: 'Eventos de mayor magnitud',
+    amount: 44900,
+    billingType: 'one_time',
+    scope: 'event',
+    tierRank: 3,
+    durationMonths: 12,
+    stripePackage: 'experience',
+    stripePriceEnv: 'STRIPE_PRICE_EXPERIENCE_12M',
+    limits: EXPERIENCE_LIMITS
   },
   external_dashboard_12m: {
     key: 'external_dashboard_12m',
     name: 'Dashboard Externo',
-    amount: 39900,
+    description: 'Portal externo, widgets y API para sitio propio',
+    amount: 19900,
     billingType: 'one_time',
     scope: 'event',
+    tierRank: 2,
     durationMonths: 12,
     stripePackage: 'external_dashboard_12m',
     stripePriceEnv: 'STRIPE_PRICE_EXTERNAL_DASHBOARD_12M',
-    limits: {
-      guests: 300,
-      galleryImages: 50,
-      music: true,
-      premiumTemplates: false,
-      exportData: true,
-      whatsappMessaging: true,
-      whatsappBulk: false,
-      whatsappMedia: true,
-      checkIn: true,
-      seating: true,
-      guestAlbum: true,
-      externalDashboard: true,
-      customDomain: false,
-      whiteLabel: false
-    }
+    limits: SIGNATURE_LIMITS
   },
-  pro: {
-    key: 'pro',
-    name: 'Pro',
-    amount: 149900,
+  planner_studio_monthly: {
+    key: 'planner_studio_monthly',
+    name: 'Planner Studio (Mensual)',
+    description: 'Herramientas Signature · marca blanca · hasta 10 eventos activos',
+    amount: 39900,
     billingType: 'subscription',
     scope: 'account',
     billingCycle: 'monthly',
+    tierRank: 2.5,
     durationMonths: 1,
-    stripePackage: 'pro',
-    stripePriceEnv: 'STRIPE_PRICE_PLANNER_PRO_MONTHLY',
-    limits: {
-      guests: 1000,
-      galleryImages: 100,
-      music: true,
-      premiumTemplates: true,
-      exportData: true,
-      whatsappMessaging: true,
-      whatsappBulk: true,
-      whatsappMedia: true,
-      checkIn: true,
-      seating: true,
-      guestAlbum: true,
-      externalDashboard: true,
-      customDomain: true,
-      whiteLabel: true
-    }
+    stripePackage: 'planner_studio_monthly',
+    stripePriceEnv: 'STRIPE_PRICE_PLANNER_STUDIO_MONTHLY',
+    plannerLimits: { newEventsPerMonth: 3, activeEvents: 10, accountCollaborators: 3 },
+    limits: buildLimits({
+      ...SIGNATURE_LIMITS,
+      white_label: true
+    })
   },
-  planner_pro_monthly: {
-    key: 'planner_pro_monthly',
-    name: 'Planner Pro Mensual',
-    amount: 149900,
-    billingType: 'subscription',
-    scope: 'account',
-    billingCycle: 'monthly',
-    durationMonths: 1,
-    stripePackage: 'planner_pro_monthly',
-    stripePriceEnv: 'STRIPE_PRICE_PLANNER_PRO_MONTHLY',
-    limits: {
-      guests: 1000,
-      galleryImages: 100,
-      music: true,
-      premiumTemplates: true,
-      exportData: true,
-      whatsappMessaging: true,
-      whatsappBulk: true,
-      whatsappMedia: true,
-      checkIn: true,
-      seating: true,
-      guestAlbum: true,
-      externalDashboard: true,
-      customDomain: true,
-      whiteLabel: true
-    }
-  },
-  planner_pro_yearly: {
-    key: 'planner_pro_yearly',
-    name: 'Planner Pro Anual',
-    amount: 1499900,
+  planner_studio_yearly: {
+    key: 'planner_studio_yearly',
+    name: 'Planner Studio (Anual)',
+    description: 'Herramientas Signature · marca blanca · ahorro anual',
+    amount: 399000,
     billingType: 'subscription',
     scope: 'account',
     billingCycle: 'yearly',
+    tierRank: 2.5,
+    durationMonths: 12,
+    stripePackage: 'planner_studio_yearly',
+    stripePriceEnv: 'STRIPE_PRICE_PLANNER_STUDIO_YEARLY',
+    plannerLimits: { newEventsPerMonth: 3, activeEvents: 10, accountCollaborators: 3 },
+    limits: buildLimits({
+      ...SIGNATURE_LIMITS,
+      white_label: true
+    })
+  },
+  planner_pro_monthly: {
+    key: 'planner_pro_monthly',
+    name: 'Planner Pro (Mensual)',
+    description: 'Herramientas Experience · API REST e integraciones · hasta 25 eventos activos',
+    amount: 79900,
+    billingType: 'subscription',
+    scope: 'account',
+    billingCycle: 'monthly',
+    tierRank: 4,
+    durationMonths: 1,
+    stripePackage: 'planner_pro_monthly',
+    stripePriceEnv: 'STRIPE_PRICE_PLANNER_PRO_MONTHLY',
+    plannerLimits: { newEventsPerMonth: 8, activeEvents: 25, accountCollaborators: 10 },
+    limits: EXPERIENCE_LIMITS
+  },
+  planner_pro_yearly: {
+    key: 'planner_pro_yearly',
+    name: 'Planner Pro (Anual)',
+    description: 'Herramientas Experience · API REST e integraciones · ahorro anual',
+    amount: 799000,
+    billingType: 'subscription',
+    scope: 'account',
+    billingCycle: 'yearly',
+    tierRank: 4,
     durationMonths: 12,
     stripePackage: 'planner_pro_yearly',
     stripePriceEnv: 'STRIPE_PRICE_PLANNER_PRO_YEARLY',
-    limits: {
-      guests: 1000,
-      galleryImages: 100,
-      music: true,
-      premiumTemplates: true,
-      exportData: true,
-      whatsappMessaging: true,
-      whatsappBulk: true,
-      whatsappMedia: true,
-      checkIn: true,
-      seating: true,
-      guestAlbum: true,
-      externalDashboard: true,
-      customDomain: true,
-      whiteLabel: true
-    }
+    plannerLimits: { newEventsPerMonth: 8, activeEvents: 25, accountCollaborators: 10 },
+    limits: EXPERIENCE_LIMITS
+  },
+  // Legacy keys kept so older stored values resolve cleanly
+  event: {
+    key: 'signature',
+    name: 'Signature',
+    description: 'Bodas, XV años y graduaciones',
+    amount: 24900,
+    billingType: 'one_time',
+    scope: 'event',
+    tierRank: 2,
+    durationMonths: 12,
+    stripePackage: 'signature',
+    stripePriceEnv: 'STRIPE_PRICE_SIGNATURE_12M',
+    limits: SIGNATURE_LIMITS
+  },
+  event_12m: {
+    key: 'event_12m',
+    name: 'Signature (Evento Individual)',
+    description: 'Bodas, XV años y graduaciones',
+    amount: 24900,
+    billingType: 'one_time',
+    scope: 'event',
+    tierRank: 2,
+    durationMonths: 12,
+    stripePackage: 'event_12m',
+    stripePriceEnv: 'STRIPE_PRICE_EVENT_12M',
+    limits: SIGNATURE_LIMITS
+  },
+  pro: {
+    key: 'planner_pro_monthly',
+    name: 'Planner Pro (Mensual)',
+    description: 'Herramientas Experience · API REST e integraciones',
+    amount: 79900,
+    billingType: 'subscription',
+    scope: 'account',
+    billingCycle: 'monthly',
+    tierRank: 4,
+    durationMonths: 1,
+    stripePackage: 'planner_pro_monthly',
+    stripePriceEnv: 'STRIPE_PRICE_PLANNER_PRO_MONTHLY',
+    plannerLimits: { newEventsPerMonth: 8, activeEvents: 25, accountCollaborators: 10 },
+    limits: EXPERIENCE_LIMITS
   }
 };
 
 const LEGACY_PLAN_ALIASES = {
-  basic: 'event_12m',
-  premium: 'event_12m',
+  basic: 'essential',
+  premium: 'signature',
   event: 'event_12m',
+  studio: 'planner_studio_monthly',
+  planner_studio: 'planner_studio_monthly',
   organizer: 'planner_pro_monthly',
   pro: 'planner_pro_monthly'
 };
+
+const ACTIVE_EVENT_PLAN_KEYS = new Set([
+  'essential',
+  'signature',
+  'experience',
+  'event',
+  'event_12m',
+  'external_dashboard_12m'
+]);
 
 function normalizePlan(plan) {
   return LEGACY_PLAN_ALIASES[plan] || plan || 'free';
@@ -212,18 +496,28 @@ function isSubscriptionActive(user) {
 }
 
 function isLegacyPro(user) {
-  return ['pro', 'organizer'].includes(user?.plan);
+  return ['pro', 'organizer', 'studio', 'planner_studio'].includes(user?.plan);
 }
 
 function isEventPlanActive(event) {
-  const plan = normalizePlan(event?.plan);
-  if (!['event_12m', 'external_dashboard_12m'].includes(plan)) return false;
+  if (!event?.plan || event.plan === 'free') return false;
+  const normalized = normalizePlan(event.plan);
+  if (!ACTIVE_EVENT_PLAN_KEYS.has(normalized) && !ACTIVE_EVENT_PLAN_KEYS.has(event.plan)) return false;
   return !event?.planExpiresAt || new Date(event.planExpiresAt) > new Date();
 }
 
 function effectivePlanKey(user, event) {
-  if (isLegacyPro(user) || isSubscriptionActive(user)) return normalizePlan(user?.subscriptionPlan || user?.plan || 'planner_pro_monthly');
-  if (isEventPlanActive(event)) return normalizePlan(event.plan);
+  const hasSub = isLegacyPro(user) || isSubscriptionActive(user);
+  const subKey = hasSub ? normalizePlan(user?.subscriptionPlan || user?.plan || 'planner_pro_monthly') : null;
+  const evtKey = isEventPlanActive(event) ? normalizePlan(event.plan) : null;
+
+  if (subKey && evtKey) {
+    const subDef = getPlanDefinition(subKey);
+    const evtDef = getPlanDefinition(evtKey);
+    return (evtDef.tierRank || 0) > (subDef.tierRank || 0) ? evtKey : subKey;
+  }
+  if (subKey) return subKey;
+  if (evtKey) return evtKey;
   return 'free';
 }
 
@@ -235,31 +529,60 @@ function getEffectivePlanLimits(user, event) {
   return getEffectivePlanDefinition(user, event).limits;
 }
 
+function isFeatureAllowed(limits, feature) {
+  const val = limits?.[feature];
+  if (typeof val === 'number') return val > 0;
+  return Boolean(val);
+}
+
+function getMinimumPlanNameForFeature(feature) {
+  if (isFeatureAllowed(FREE_LIMITS, feature)) return 'Free';
+  if (isFeatureAllowed(ESSENTIAL_LIMITS, feature)) return 'Essential';
+  if (isFeatureAllowed(SIGNATURE_LIMITS, feature)) return 'Signature';
+  return 'Experience';
+}
+
 function assertPlanFeature(user, feature, message) {
   const limits = getPlanLimits(user);
-  if (limits[feature]) return;
-  const error = new Error(message || 'Tu plan actual no incluye esta funcion');
+  if (isFeatureAllowed(limits, feature)) return;
+  const minPlan = getMinimumPlanNameForFeature(feature);
+  const error = new Error(message || `Tu plan actual no incluye esta función. Disponible desde el plan ${minPlan}.`);
   error.statusCode = 402;
+  error.code = 'PLAN_UPGRADE_REQUIRED';
+  error.feature = feature;
+  error.requiredPlan = minPlan.toLowerCase();
   throw error;
 }
 
 function assertEffectivePlanFeature(user, event, feature, message) {
   const limits = getEffectivePlanLimits(user, event);
-  if (limits[feature]) return;
-  const error = new Error(message || 'El plan de este evento no incluye esta funcion');
+  if (isFeatureAllowed(limits, feature)) return;
+  const minPlan = getMinimumPlanNameForFeature(feature);
+  const error = new Error(message || `El plan actual de este evento no incluye esta función. Disponible desde el plan ${minPlan}.`);
   error.statusCode = 402;
+  error.code = 'PLAN_UPGRADE_REQUIRED';
+  error.feature = feature;
+  error.requiredPlan = minPlan.toLowerCase();
   throw error;
 }
 
 function planExpiresAt(fromDate, planKey) {
   const definition = getPlanDefinition(planKey);
-  if (!definition.durationMonths) return undefined;
-  const expiresAt = new Date(fromDate || Date.now());
-  expiresAt.setMonth(expiresAt.getMonth() + definition.durationMonths);
-  return expiresAt;
+  if (definition.durationMonths) {
+    const expiresAt = new Date(fromDate || Date.now());
+    expiresAt.setMonth(expiresAt.getMonth() + definition.durationMonths);
+    return expiresAt;
+  }
+  if (definition.durationDays) {
+    const expiresAt = new Date(fromDate || Date.now());
+    expiresAt.setDate(expiresAt.getDate() + definition.durationDays);
+    return expiresAt;
+  }
+  return undefined;
 }
 
 module.exports = {
+  COMMERCIAL_CATALOG,
   PLAN_DEFINITIONS,
   LEGACY_PLAN_ALIASES,
   normalizePlan,
@@ -270,6 +593,8 @@ module.exports = {
   effectivePlanKey,
   getEffectivePlanDefinition,
   getEffectivePlanLimits,
+  isFeatureAllowed,
+  getMinimumPlanNameForFeature,
   assertPlanFeature,
   assertEffectivePlanFeature,
   planExpiresAt

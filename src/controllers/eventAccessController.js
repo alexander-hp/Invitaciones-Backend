@@ -109,42 +109,102 @@ function getYouTubeId(url) {
   return '';
 }
 
+function resolvePortalSections({ event, invitation, access } = {}) {
+  const isPublished = invitation?.status === 'published' && invitation?.publishedContent && Object.keys(invitation.publishedContent).length > 0;
+  const invSec = isPublished && invitation.publishedContent.sectionSettings
+    ? { ...(invitation?.content?.sectionSettings || {}), ...(invitation.publishedContent.sectionSettings || {}) }
+    : (invitation?.content?.sectionSettings || {});
+
+  const invAlbum = typeof invSec.guestAlbum === 'boolean'
+    ? invSec.guestAlbum
+    : (typeof invitation?.content?.privateAlbumEnabled === 'boolean' ? invitation.content.privateAlbumEnabled : undefined);
+  const invSongs = typeof invSec.songRequests === 'boolean'
+    ? invSec.songRequests
+    : (typeof invitation?.content?.songRequestSettings?.enabled === 'boolean' ? invitation.content.songRequestSettings.enabled : undefined);
+  const invDedications = typeof invSec.dedications === 'boolean'
+    ? invSec.dedications
+    : (typeof invitation?.content?.dedicationSettings?.enabled === 'boolean' ? invitation.content.dedicationSettings.enabled : undefined);
+
+  const gp = event?.guestPortalSettings || {};
+  const baseAlbum = typeof gp.albumEnabled === 'boolean'
+    ? gp.albumEnabled
+    : (invAlbum !== undefined ? invAlbum : true);
+  const baseSongs = typeof gp.songsEnabled === 'boolean'
+    ? gp.songsEnabled
+    : (invSongs !== undefined
+      ? invSongs
+      : (typeof event?.externalContent?.songRequestSettings?.enabled === 'boolean' ? event.externalContent.songRequestSettings.enabled : true));
+  const baseDedications = typeof gp.dedicationsEnabled === 'boolean'
+    ? gp.dedicationsEnabled
+    : (invDedications !== undefined
+      ? invDedications
+      : (typeof event?.externalContent?.dedicationSettings?.enabled === 'boolean' ? event.externalContent.dedicationSettings.enabled : true));
+  const basePass = typeof gp.passEnabled === 'boolean' ? gp.passEnabled : true;
+
+  const ls = (access?.sections && typeof access.sections.toObject === 'function')
+    ? access.sections.toObject()
+    : (access?.sections || {});
+
+  return {
+    album: typeof ls.album === 'boolean' ? ls.album : baseAlbum,
+    songs: typeof ls.songs === 'boolean' ? ls.songs : baseSongs,
+    dedications: typeof ls.dedications === 'boolean' ? ls.dedications : baseDedications,
+    pass: typeof ls.pass === 'boolean' ? ls.pass : basePass,
+    checkIn: typeof ls.checkIn === 'boolean' ? ls.checkIn : true,
+    dj: typeof ls.dj === 'boolean' ? ls.dj : baseSongs,
+    clientView: typeof ls.clientView === 'boolean' ? ls.clientView : true,
+    integrationApi: typeof ls.integrationApi === 'boolean' ? ls.integrationApi : true
+  };
+}
+
 exports.session = asyncHandler(async (req, res) => {
   const access = await getActiveAccess(req.params.token);
   const isGuestPortal = access.role === 'guest_portal';
+  const isGuestOps = access.role === 'guest_ops';
   const portalSecurity = isGuestPortal ? await resolveGuestPortalSecurity(access.event) : null;
   const restrictUnauthPortalData = Boolean(isGuestPortal && portalSecurity?.isRestricted);
 
-  const [event, invitation, guests, rsvps, tables, albumAssets, songRequests, publicDedications] = await Promise.all([
+  const [event, invitation] = await Promise.all([
     Event.findById(access.event).select(
-      isGuestPortal
-        ? 'title type date time hosts venue mode externalSiteUrl externalSiteLabel externalPortalSlug externalContent.coverImageUrl externalContent.heroImageUrl externalContent.songRequestSettings externalContent.dedicationSettings'
-        : 'title type date venue mode externalSiteUrl externalSiteLabel externalPortalSlug'
+      (isGuestPortal || isGuestOps)
+        ? 'title type date time hosts venue mode externalSiteUrl externalSiteLabel externalPortalSlug guestPortalSettings externalPortalSettings externalContent.coverImageUrl externalContent.heroImageUrl externalContent.songRequestSettings externalContent.dedicationSettings'
+        : 'title type date venue mode externalSiteUrl externalSiteLabel externalPortalSlug guestPortalSettings'
     ),
     Invitation.findOne({ event: access.event }).sort('-publishedAt -createdAt').select(
-      isGuestPortal
-        ? 'slug status accessMode content.coverImageUrl content.privateAlbum content.songRequestSettings content.dedicationSettings'
-        : 'slug status'
-    ),
-    !isGuestPortal && (hasPermission(access, 'check_in') || hasPermission(access, 'client_view')) ? Guest.find({ event: access.event }).sort('name') : [],
-    !isGuestPortal && hasPermission(access, 'client_view') ? Rsvp.find({ event: access.event }).sort('-createdAt').limit(200) : [],
-    !isGuestPortal && hasPermission(access, 'client_view') ? EventTable.find({ event: access.event }).sort('order name') : [],
+      (isGuestPortal || isGuestOps)
+        ? 'slug status accessMode content.coverImageUrl content.privateAlbum content.privateAlbumEnabled content.sectionSettings content.songRequestSettings content.dedicationSettings publishedContent.sectionSettings'
+        : 'slug status content.sectionSettings'
+    )
+  ]);
+
+  const portalSections = resolvePortalSections({ event, invitation, access });
+
+  const [guests, rsvps, tables, albumAssets, songRequests, publicDedications] = await Promise.all([
+    !isGuestPortal && (hasPermission(access, 'check_in') || hasPermission(access, 'client_view')) && (!isGuestOps || portalSections.checkIn || portalSections.clientView)
+      ? Guest.find({ event: access.event }).sort('name')
+      : [],
+    !isGuestPortal && hasPermission(access, 'client_view') && (!isGuestOps || portalSections.clientView)
+      ? Rsvp.find({ event: access.event }).sort('-createdAt').limit(200)
+      : [],
+    !isGuestPortal && hasPermission(access, 'client_view') && (!isGuestOps || portalSections.clientView)
+      ? EventTable.find({ event: access.event }).sort('order name')
+      : [],
     isGuestPortal
-      ? (restrictUnauthPortalData ? [] : AlbumAsset.find({ event: access.event, status: 'approved' }).sort('-createdAt').limit(200))
-      : (hasPermission(access, 'album_review') || hasPermission(access, 'album_view') || hasPermission(access, 'album_upload')
+      ? ((restrictUnauthPortalData || !portalSections.album) ? [] : AlbumAsset.find({ event: access.event, status: 'approved' }).sort('-createdAt').limit(200))
+      : ((hasPermission(access, 'album_review') || hasPermission(access, 'album_view') || hasPermission(access, 'album_upload')) && (!isGuestOps || portalSections.album)
         ? AlbumAsset.find({ event: access.event }).sort('-createdAt').limit(200)
         : []),
     isGuestPortal
-      ? (restrictUnauthPortalData
+      ? ((restrictUnauthPortalData || !portalSections.songs)
         ? []
         : SongRequest.find({ event: access.event, status: { $in: ['approved', 'played'] } })
           .select('title artist dedication status sourceProvider sourceUrl thumbnailUrl previewUrl playedAt createdAt sortOrder')
           .sort({ sortOrder: 1, createdAt: -1 })
           .limit(100))
-      : (hasPermission(access, 'song_review')
+      : (hasPermission(access, 'song_review') && (!isGuestOps || portalSections.dj)
         ? SongRequest.find({ event: access.event }).populate('guest', 'name group roles relationshipLabel visibilityGroup tableName').sort({ sortOrder: 1, createdAt: -1 }).limit(200)
         : []),
-    isGuestPortal && !restrictUnauthPortalData
+    isGuestPortal && !restrictUnauthPortalData && portalSections.dedications
       ? Dedication.find({ event: access.event, status: 'approved', visibility: 'public' })
         .select('publicName message type status visibility createdAt reviewedAt')
         .sort('-createdAt')
@@ -158,6 +218,7 @@ exports.session = asyncHandler(async (req, res) => {
     invitation: invitation ? { slug: invitation.slug, status: invitation.status } : null,
     role: access.role,
     permissions: ROLE_PERMISSIONS[access.role] || [],
+    portalSections,
     ...(portalSecurity ? { portalSecurity: portalSecurity.publicConfig } : {}),
     event,
     guests: guests.map(publicGuest),
@@ -690,33 +751,41 @@ exports.guestMe = asyncHandler(async (req, res) => {
   const access = await getActiveAccess(req.params.token);
   assertGuestPortalPermission(access);
 
-  const [security, guest] = await Promise.all([
+  const [event, invitation, security, guest] = await Promise.all([
+    Event.findById(access.event).select('guestPortalSettings externalPortalSettings externalContent.songRequestSettings externalContent.dedicationSettings'),
+    Invitation.findOne({ event: access.event }).sort('-publishedAt -createdAt').select('status content.sectionSettings content.privateAlbumEnabled content.songRequestSettings content.dedicationSettings publishedContent.sectionSettings'),
     resolveGuestPortalSecurity(access.event),
     resolveOptionalPortalGuest(req, access.event)
   ]);
   assertGuestAllowedForPortal(security, guest);
 
+  const portalSections = resolvePortalSections({ event, invitation, access });
   const deviceToken = extractDeviceToken(req);
   const ownerQuery = buildGuestOrDeviceQuery(access.event, guest, security.isRestricted ? '' : deviceToken);
 
   const [rsvp, albumUploads, songRequests, dedications, approvedAlbumAssets, publicDedications, publicSongs] = await Promise.all([
     guest ? Rsvp.findOne({ event: access.event, guest: guest._id }).sort('-updatedAt') : null,
-    ownerQuery ? AlbumAsset.find(ownerQuery).sort('-createdAt').limit(100) : [],
-    ownerQuery ? SongRequest.find(ownerQuery).sort('-createdAt').limit(100) : [],
-    ownerQuery ? Dedication.find(ownerQuery).sort('-createdAt').limit(100) : [],
-    AlbumAsset.find({ event: access.event, status: 'approved' }).sort('-createdAt').limit(200),
-    Dedication.find({ event: access.event, status: 'approved', visibility: 'public' })
-      .select('publicName message type status visibility createdAt reviewedAt')
-      .sort('-createdAt')
-      .limit(100),
-    SongRequest.find({ event: access.event, status: { $in: ['approved', 'played'] } })
-      .select('title artist dedication status sourceProvider sourceUrl thumbnailUrl previewUrl playedAt createdAt sortOrder')
-      .sort({ sortOrder: 1, createdAt: -1 })
-      .limit(100)
+    (ownerQuery && portalSections.album) ? AlbumAsset.find(ownerQuery).sort('-createdAt').limit(100) : [],
+    (ownerQuery && portalSections.songs) ? SongRequest.find(ownerQuery).sort('-createdAt').limit(100) : [],
+    (ownerQuery && portalSections.dedications) ? Dedication.find(ownerQuery).sort('-createdAt').limit(100) : [],
+    portalSections.album ? AlbumAsset.find({ event: access.event, status: 'approved' }).sort('-createdAt').limit(200) : [],
+    portalSections.dedications
+      ? Dedication.find({ event: access.event, status: 'approved', visibility: 'public' })
+        .select('publicName message type status visibility createdAt reviewedAt')
+        .sort('-createdAt')
+        .limit(100)
+      : [],
+    portalSections.songs
+      ? SongRequest.find({ event: access.event, status: { $in: ['approved', 'played'] } })
+        .select('title artist dedication status sourceProvider sourceUrl thumbnailUrl previewUrl playedAt createdAt sortOrder')
+        .sort({ sortOrder: 1, createdAt: -1 })
+        .limit(100)
+      : []
   ]);
 
   res.json({
     guest: serializePortalGuest(guest),
+    portalSections,
     rsvp,
     albumUploads,
     songRequests,
@@ -732,8 +801,8 @@ exports.guestUploadAlbum = asyncHandler(async (req, res) => {
   assertGuestPortalPermission(access);
 
   const [event, invitation, guest, security] = await Promise.all([
-    Event.findById(access.event).select('_id owner title externalContent'),
-    Invitation.findOne({ event: access.event }).sort('-publishedAt -createdAt').select('_id content.moderationSettings'),
+    Event.findById(access.event).select('_id owner title guestPortalSettings externalContent'),
+    Invitation.findOne({ event: access.event }).sort('-publishedAt -createdAt').select('_id status content.sectionSettings content.privateAlbumEnabled content.moderationSettings publishedContent.sectionSettings'),
     resolveOptionalPortalGuest(req, access.event),
     resolveGuestPortalSecurity(access.event)
   ]);
@@ -741,6 +810,13 @@ exports.guestUploadAlbum = asyncHandler(async (req, res) => {
   if (!event) {
     const error = new Error('Evento no encontrado');
     error.statusCode = 404;
+    throw error;
+  }
+
+  const portalSections = resolvePortalSections({ event, invitation, access });
+  if (!portalSections.album) {
+    const error = new Error('La sección de fotografías y álbum está desactivada en este portal');
+    error.statusCode = 403;
     throw error;
   }
 
@@ -831,11 +907,20 @@ exports.guestLookupSong = asyncHandler(async (req, res) => {
   const access = await getActiveAccess(req.params.token);
   assertGuestPortalPermission(access);
 
-  const [security, guest] = await Promise.all([
+  const [event, invitation, security, guest] = await Promise.all([
+    Event.findById(access.event).select('guestPortalSettings externalContent.songRequestSettings'),
+    Invitation.findOne({ event: access.event }).sort('-publishedAt -createdAt').select('status content.sectionSettings content.songRequestSettings publishedContent.sectionSettings'),
     resolveGuestPortalSecurity(access.event),
     resolveOptionalPortalGuest(req, access.event)
   ]);
   assertGuestAllowedForPortal(security, guest);
+
+  const portalSections = resolvePortalSections({ event, invitation, access });
+  if (!portalSections.songs) {
+    const error = new Error('Las peticiones de canciones están desactivadas en este portal');
+    error.statusCode = 403;
+    throw error;
+  }
 
   const query = String(req.validated.body.query || '').trim();
   const video = query ? await searchYouTubeVideo(query) : null;
@@ -848,7 +933,7 @@ exports.guestCreateSong = asyncHandler(async (req, res) => {
 
   const [event, invitation, guest, security] = await Promise.all([
     Event.findById(access.event),
-    Invitation.findOne({ event: access.event }).sort('-publishedAt -createdAt').select('_id content.songRequestSettings content.moderationSettings'),
+    Invitation.findOne({ event: access.event }).sort('-publishedAt -createdAt').select('_id status content.sectionSettings content.songRequestSettings content.moderationSettings publishedContent.sectionSettings'),
     resolveOptionalPortalGuest(req, access.event),
     resolveGuestPortalSecurity(access.event)
   ]);
@@ -859,8 +944,9 @@ exports.guestCreateSong = asyncHandler(async (req, res) => {
     throw error;
   }
 
+  const portalSections = resolvePortalSections({ event, invitation, access });
   const songSettings = invitation?.content?.songRequestSettings || event.externalContent?.songRequestSettings || {};
-  if (songSettings.enabled === false) {
+  if (!portalSections.songs || songSettings.enabled === false) {
     const error = new Error('Las peticiones de canciones están deshabilitadas para este evento');
     error.statusCode = 403;
     throw error;
@@ -979,8 +1065,8 @@ exports.guestCreateDedication = asyncHandler(async (req, res) => {
   assertGuestPortalPermission(access);
 
   const [event, invitation, guest, security] = await Promise.all([
-    Event.findById(access.event).select('_id owner title externalContent'),
-    Invitation.findOne({ event: access.event }).sort('-publishedAt -createdAt').select('_id content.dedicationSettings content.moderationSettings'),
+    Event.findById(access.event).select('_id owner title guestPortalSettings externalContent'),
+    Invitation.findOne({ event: access.event }).sort('-publishedAt -createdAt').select('_id status content.sectionSettings content.dedicationSettings content.moderationSettings publishedContent.sectionSettings'),
     resolveOptionalPortalGuest(req, access.event),
     resolveGuestPortalSecurity(access.event)
   ]);
@@ -991,8 +1077,9 @@ exports.guestCreateDedication = asyncHandler(async (req, res) => {
     throw error;
   }
 
+  const portalSections = resolvePortalSections({ event, invitation, access });
   const dedSettings = invitation?.content?.dedicationSettings || event.externalContent?.dedicationSettings || {};
-  if (dedSettings.enabled === false) {
+  if (!portalSections.dedications || dedSettings.enabled === false) {
     const error = new Error('Las dedicatorias están deshabilitadas para este evento');
     error.statusCode = 403;
     throw error;

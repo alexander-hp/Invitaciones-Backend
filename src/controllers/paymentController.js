@@ -6,6 +6,7 @@ const User = require('../models/User');
 const VisualTemplateUsage = require('../models/VisualTemplateUsage');
 const env = require('../config/env');
 const {
+  COMMERCIAL_CATALOG,
   PLAN_DEFINITIONS,
   normalizePlan,
   getPlanDefinition,
@@ -18,7 +19,17 @@ const asyncHandler = require('../utils/asyncHandler');
 const { requireEventAccess } = require('../utils/eventAccess');
 
 const stripe = env.stripeSecretKey ? new Stripe(env.stripeSecretKey) : null;
-const CANONICAL_PLAN_KEYS = ['free', 'event_12m', 'external_dashboard_12m', 'planner_pro_monthly', 'planner_pro_yearly'];
+const CANONICAL_PLAN_KEYS = [
+  'free',
+  'essential',
+  'signature',
+  'experience',
+  'external_dashboard_12m',
+  'planner_studio_monthly',
+  'planner_studio_yearly',
+  'planner_pro_monthly',
+  'planner_pro_yearly'
+];
 
 function canonicalPlans() {
   return CANONICAL_PLAN_KEYS.map((key) => PLAN_DEFINITIONS[key]);
@@ -36,8 +47,13 @@ function groupedPlans() {
 
 function priceIdForPlan(plan) {
   const map = {
+    STRIPE_PRICE_ESSENTIAL_6M: env.stripePriceEssential6m,
+    STRIPE_PRICE_SIGNATURE_12M: env.stripePriceSignature12m,
+    STRIPE_PRICE_EXPERIENCE_12M: env.stripePriceExperience12m,
     STRIPE_PRICE_EVENT_12M: env.stripePriceEvent12m,
     STRIPE_PRICE_EXTERNAL_DASHBOARD_12M: env.stripePriceExternalDashboard12m,
+    STRIPE_PRICE_PLANNER_STUDIO_MONTHLY: env.stripePricePlannerStudioMonthly,
+    STRIPE_PRICE_PLANNER_STUDIO_YEARLY: env.stripePricePlannerStudioYearly,
     STRIPE_PRICE_PLANNER_PRO_MONTHLY: env.stripePricePlannerProMonthly,
     STRIPE_PRICE_PLANNER_PRO_YEARLY: env.stripePricePlannerProYearly
   };
@@ -63,11 +79,17 @@ function lineItemForPlan(plan) {
 
 function resolveRequestedPlan(payload) {
   const raw = normalizePlan(payload.package);
-  if (raw === 'planner_pro_monthly' || raw === 'planner_pro_yearly') return raw;
-  if (raw === 'external_dashboard_12m') return raw;
-  if (raw === 'event_12m') return raw;
-  if (payload.package === 'pro' || raw === 'planner_pro_monthly') {
-    return payload.billingCycle === 'yearly' ? 'planner_pro_yearly' : 'planner_pro_monthly';
+  if (raw === 'planner_studio_monthly' || raw === 'planner_studio_yearly') {
+    if (payload.package === 'studio') {
+      return payload.billingCycle === 'yearly' ? 'planner_studio_yearly' : 'planner_studio_monthly';
+    }
+    return raw;
+  }
+  if (raw === 'planner_pro_monthly' || raw === 'planner_pro_yearly') {
+    if (payload.package === 'pro') {
+      return payload.billingCycle === 'yearly' ? 'planner_pro_yearly' : 'planner_pro_monthly';
+    }
+    return raw;
   }
   return raw;
 }
@@ -159,7 +181,7 @@ async function applySubscriptionObject(subscription) {
 }
 
 exports.listPlans = asyncHandler(async (_req, res) => {
-  res.json({ plans: canonicalPlans(), groups: groupedPlans() });
+  res.json({ plans: canonicalPlans(), groups: groupedPlans(), catalog: COMMERCIAL_CATALOG });
 });
 
 exports.status = asyncHandler(async (req, res) => {

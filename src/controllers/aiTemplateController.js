@@ -6,6 +6,7 @@ const CustomTemplateSubmission = require('../models/CustomTemplateSubmission');
 const Template = require('../models/Template');
 const asyncHandler = require('../utils/asyncHandler');
 const env = require('../config/env');
+const { getEffectivePlanLimits, getPlanLimits } = require('../config/plans');
 
 exports.previewPrompt = asyncHandler(async (req, res) => {
   const { eventId, invitationId, style, palette, vibe, sections, customPrompt } = req.body;
@@ -80,6 +81,29 @@ exports.generate = asyncHandler(async (req, res) => {
       isPreview: true,
       promptPreview
     });
+  }
+
+  const limits = event ? getEffectivePlanLimits(req.user, event) : getPlanLimits(req.user);
+  const maxAiGenerations = Number(limits.ai_generations || 0);
+  if (maxAiGenerations <= 0) {
+    const error = new Error('Las generaciones con IA están disponibles desde el plan Signature (2 incluidas) y Experience (5 incluidas)');
+    error.statusCode = 402;
+    error.code = 'PLAN_UPGRADE_REQUIRED';
+    error.feature = 'ai_generations';
+    throw error;
+  }
+  if (event) {
+    const usedAiCount = await CustomTemplateSubmission.countDocuments({
+      $or: [{ event: event._id }, { eventId: String(event._id) }],
+      sourceTemplateKey: { $in: [undefined, null, ''] }
+    });
+    if (usedAiCount >= maxAiGenerations) {
+      const error = new Error(`Has alcanzado el límite de ${maxAiGenerations} generación(es) con IA de tu plan actual`);
+      error.statusCode = 402;
+      error.code = 'PLAN_UPGRADE_REQUIRED';
+      error.feature = 'ai_generations';
+      throw error;
+    }
   }
 
   const generated = await geminiService.generateTemplateFromPrompt({

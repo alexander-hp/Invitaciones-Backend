@@ -81,15 +81,18 @@ async function tableSummary(owner, eventId) {
 }
 
 exports.list = asyncHandler(async (req, res) => {
-  const { event, ownerPlanUser } = await requireEventAccess({ eventId: req.params.eventId, user: req.user, permission: 'manage_tables', select: '_id title plan' });
-  assertEffectivePlanFeature(ownerPlanUser, event, 'seating', 'La gestion de mesas requiere Evento Individual o Pro');
+  const { event, ownerPlanUser } = await requireEventAccess({ eventId: req.params.eventId, user: req.user, permission: 'manage_tables', select: '_id title plan planExpiresAt' });
+  assertEffectivePlanFeature(ownerPlanUser, event, 'tables', 'La gestión de mesas está disponible desde el plan Essential');
   const tables = await tableSummary(event.owner, event._id);
   res.json({ tables });
 });
 
 exports.create = asyncHandler(async (req, res) => {
-  const { event, ownerPlanUser } = await requireEventAccess({ eventId: req.params.eventId, user: req.user, permission: 'manage_tables', select: '_id title plan' });
-  assertEffectivePlanFeature(ownerPlanUser, event, 'seating', 'La gestion de mesas requiere Evento Individual o Pro');
+  const { event, ownerPlanUser } = await requireEventAccess({ eventId: req.params.eventId, user: req.user, permission: 'manage_tables', select: '_id title plan planExpiresAt' });
+  assertEffectivePlanFeature(ownerPlanUser, event, 'tables', 'La gestión de mesas está disponible desde el plan Essential');
+  if (Number(req.validated.body?.floor || 1) > 1) {
+    assertEffectivePlanFeature(ownerPlanUser, event, 'multi_floor', 'El croquis de múltiples pisos está disponible desde el plan Signature');
+  }
   const table = await EventTable.create({ ...req.validated.body, owner: event.owner, event: event._id });
 
   logEventActivity({
@@ -106,8 +109,8 @@ exports.create = asyncHandler(async (req, res) => {
 });
 
 exports.autoAssign = asyncHandler(async (req, res) => {
-  const { event, ownerPlanUser } = await requireEventAccess({ eventId: req.params.eventId, user: req.user, permission: 'manage_tables', select: '_id title plan' });
-  assertEffectivePlanFeature(ownerPlanUser, event, 'seating', 'La gestion de mesas requiere Evento Individual o Pro');
+  const { event, ownerPlanUser } = await requireEventAccess({ eventId: req.params.eventId, user: req.user, permission: 'manage_tables', select: '_id title plan planExpiresAt' });
+  assertEffectivePlanFeature(ownerPlanUser, event, 'auto_seating', 'La asignación automática de mesas está disponible desde el plan Essential');
 
   const {
     strategy = 'fill_order',
@@ -199,8 +202,12 @@ exports.autoAssign = asyncHandler(async (req, res) => {
 });
 
 exports.createBatch = asyncHandler(async (req, res) => {
-  const { event, ownerPlanUser } = await requireEventAccess({ eventId: req.params.eventId, user: req.user, permission: 'manage_tables', select: '_id title plan' });
-  assertEffectivePlanFeature(ownerPlanUser, event, 'seating', 'La gestion de mesas requiere Evento Individual o Pro');
+  const { event, ownerPlanUser } = await requireEventAccess({ eventId: req.params.eventId, user: req.user, permission: 'manage_tables', select: '_id title plan planExpiresAt' });
+  assertEffectivePlanFeature(ownerPlanUser, event, 'tables', 'La gestión de mesas está disponible desde el plan Essential');
+  const hasUpperFloor = (req.validated.body.tables || []).some((t) => Number(t?.floor || 1) > 1);
+  if (hasUpperFloor) {
+    assertEffectivePlanFeature(ownerPlanUser, event, 'multi_floor', 'El croquis de múltiples pisos está disponible desde el plan Signature');
+  }
   const tablesData = (req.validated.body.tables || []).map((t, idx) => ({
     ...t,
     owner: event.owner,
@@ -223,8 +230,11 @@ exports.createBatch = asyncHandler(async (req, res) => {
 });
 
 exports.update = asyncHandler(async (req, res) => {
-  const { event, ownerPlanUser } = await requireEventAccess({ eventId: req.params.eventId, user: req.user, permission: 'manage_tables', select: '_id title plan' });
-  assertEffectivePlanFeature(ownerPlanUser, event, 'seating', 'La gestion de mesas requiere Evento Individual o Pro');
+  const { event, ownerPlanUser } = await requireEventAccess({ eventId: req.params.eventId, user: req.user, permission: 'manage_tables', select: '_id title plan planExpiresAt' });
+  assertEffectivePlanFeature(ownerPlanUser, event, 'tables', 'La gestión de mesas está disponible desde el plan Essential');
+  if (Number(req.validated.body?.floor || 1) > 1) {
+    assertEffectivePlanFeature(ownerPlanUser, event, 'multi_floor', 'El croquis de múltiples pisos está disponible desde el plan Signature');
+  }
   const table = await EventTable.findOneAndUpdate(
     { _id: req.params.tableId, owner: event.owner, event: req.params.eventId },
     req.validated.body,
@@ -250,8 +260,8 @@ exports.update = asyncHandler(async (req, res) => {
 });
 
 exports.remove = asyncHandler(async (req, res) => {
-  const { event, ownerPlanUser } = await requireEventAccess({ eventId: req.params.eventId, user: req.user, permission: 'manage_tables', select: '_id title plan' });
-  assertEffectivePlanFeature(ownerPlanUser, event, 'seating', 'La gestion de mesas requiere Evento Individual o Pro');
+  const { event, ownerPlanUser } = await requireEventAccess({ eventId: req.params.eventId, user: req.user, permission: 'manage_tables', select: '_id title plan planExpiresAt' });
+  assertEffectivePlanFeature(ownerPlanUser, event, 'tables', 'La gestión de mesas está disponible desde el plan Essential');
   const table = await EventTable.findOneAndDelete({ _id: req.params.tableId, owner: event.owner, event: req.params.eventId });
   if (!table) {
     const error = new Error('Mesa no encontrada');

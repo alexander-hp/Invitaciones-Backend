@@ -11,6 +11,7 @@ const { logEventActivity } = require('../services/eventLogService');
 const { requireEventAccess } = require('../utils/eventAccess');
 const emailService = require('../services/emailService');
 const env = require('../config/env');
+const { getEffectivePlanLimits, assertEffectivePlanFeature } = require('../config/plans');
 
 function normalizeEmail(email) {
   return String(email || '').toLowerCase().trim();
@@ -296,6 +297,34 @@ exports.publicGuestByToken = asyncHandler(async (req, res) => {
   res.json({ guest: publicGuest(guest) });
 });
 
+function serializeAccessLinkSections(sections) {
+  if (!sections) return undefined;
+  const plain = typeof sections.toObject === 'function' ? sections.toObject() : sections;
+  const result = {};
+  for (const key of ['album', 'songs', 'dedications', 'pass', 'checkIn', 'dj', 'clientView', 'integrationApi']) {
+    if (typeof plain[key] === 'boolean') {
+      result[key] = plain[key];
+    }
+  }
+  return Object.keys(result).length > 0 ? result : undefined;
+}
+
+function serializeAccessLink(link) {
+  return {
+    id: link._id,
+    role: link.role,
+    label: link.label,
+    sections: serializeAccessLinkSections(link.sections),
+    tokenPreview: `${String(link.token).slice(0, 6)}...${String(link.token).slice(-4)}`,
+    accessToken: link.role === 'integration_api' ? link.token : undefined,
+    expiresAt: link.expiresAt,
+    revokedAt: link.revokedAt,
+    lastUsedAt: link.lastUsedAt,
+    createdAt: link.createdAt,
+    url: `${env.clientUrl}/external-access/${link.token}`
+  };
+}
+
 exports.listAccessLinks = asyncHandler(async (req, res) => {
   const event = await Event.findOne({ _id: req.params.eventId, owner: req.user._id }).select('_id');
   if (!event) {
@@ -304,25 +333,55 @@ exports.listAccessLinks = asyncHandler(async (req, res) => {
     throw error;
   }
   const links = await EventAccessToken.find({ owner: req.user._id, event: event._id }).sort('-createdAt');
-  res.json({ links: links.map((link) => ({
-    id: link._id,
-    role: link.role,
-    label: link.label,
-    tokenPreview: `${String(link.token).slice(0, 6)}...${String(link.token).slice(-4)}`,
-    accessToken: link.role === 'integration_api' ? link.token : undefined,
-    expiresAt: link.expiresAt,
-    revokedAt: link.revokedAt,
-    lastUsedAt: link.lastUsedAt,
-    createdAt: link.createdAt,
-    url: `${env.clientUrl}/external-access/${link.token}`
-  })) });
+  res.json({ links: links.map(serializeAccessLink) });
 });
 
 exports.createAccessLink = asyncHandler(async (req, res) => {
-  const event = await Event.findOne({ _id: req.params.eventId, owner: req.user._id }).select('_id');
+  const event = await Event.findOne({ _id: req.params.eventId, owner: req.user._id }).select('_id plan planExpiresAt');
   if (!event) {
     const error = new Error('Evento no encontrado');
     error.statusCode = 404;
+    throw error;
+  }
+  const limits = getEffectivePlanLimits(req.user, event);
+  const requestedRole = req.validated.body.role;
+  if (requestedRole === 'integration_api') {
+    assertEffectivePlanFeature(req.user, event, 'integration_tokens', 'Los tokens de integración están disponibles desde el plan Essential');
+    const activeApiTokens = await EventAccessToken.countDocuments({
+      owner: req.user._id,
+      event: event._id,
+      role: 'integration_api',
+      revokedAt: { $exists: false },
+      expiresAt: { $gt: new Date() }
+    });
+    if (limits.maxIntegrationTokens && activeApiTokens >= limits.maxIntegrationTokens) {
+      const error = new Error(`Tu plan permite hasta ${limits.maxIntegrationTokens} token(s) de integración activos`);
+      error.statusCode = 402;
+      error.code = 'PLAN_UPGRADE_REQUIRED';
+      error.feature = 'integration_tokens';
+      throw error;
+    }
+  }
+  if (requestedRole === 'dj') {
+    assertEffectivePlanFeature(req.user, event, 'dj', 'La Cabina DJ está disponible desde el plan Signature');
+  }
+  if (requestedRole === 'check_in') {
+    assertEffectivePlanFeature(req.user, event, 'qr_checkin', 'El Check-in con QR está disponible desde el plan Essential');
+  }
+  if (requestedRole === 'guest_portal') {
+    assertEffectivePlanFeature(req.user, event, 'external_portal', 'El Portal externo está disponible desde el plan Essential');
+  }
+  const activeCount = await EventAccessToken.countDocuments({
+    owner: req.user._id,
+    event: event._id,
+    revokedAt: { $exists: false },
+    expiresAt: { $gt: new Date() }
+  });
+  if (typeof limits.external_access === 'number' && activeCount >= limits.external_access) {
+    const error = new Error(`Tu plan actual permite hasta ${limits.external_access} acceso(s) externo(s) activo(s)`);
+    error.statusCode = 402;
+    error.code = 'PLAN_UPGRADE_REQUIRED';
+    error.feature = 'external_access';
     throw error;
   }
   const days = Number(req.validated.body.days || 7);
@@ -332,19 +391,36 @@ exports.createAccessLink = asyncHandler(async (req, res) => {
     token: crypto.randomBytes(24).toString('hex'),
     role: req.validated.body.role,
     label: req.validated.body.label,
+    ...(req.validated.body.sections ? { sections: req.validated.body.sections } : {}),
     expiresAt: new Date(Date.now() + days * 24 * 60 * 60 * 1000)
   });
   res.status(201).json({
-    link: {
-      id: access._id,
-      role: access.role,
-      label: access.label,
-      tokenPreview: `${String(access.token).slice(0, 6)}...${String(access.token).slice(-4)}`,
-      accessToken: access.role === 'integration_api' ? access.token : undefined,
-      expiresAt: access.expiresAt,
-      url: `${env.clientUrl}/external-access/${access.token}`
-    }
+    link: serializeAccessLink(access)
   });
+});
+
+exports.updateAccessLink = asyncHandler(async (req, res) => {
+  const link = await EventAccessToken.findOne({
+    _id: req.params.linkId,
+    event: req.params.eventId,
+    owner: req.user._id
+  });
+  if (!link) {
+    const error = new Error('Link no encontrado');
+    error.statusCode = 404;
+    throw error;
+  }
+  if (req.validated.body.label !== undefined) {
+    link.label = req.validated.body.label;
+  }
+  if (req.validated.body.sections === null) {
+    link.sections = undefined;
+  } else if (req.validated.body.sections) {
+    const currentSections = serializeAccessLinkSections(link.sections) || {};
+    link.sections = { ...currentSections, ...req.validated.body.sections };
+  }
+  await link.save();
+  res.json({ link: serializeAccessLink(link) });
 });
 
 exports.revokeAccessLink = asyncHandler(async (req, res) => {
@@ -373,13 +449,33 @@ exports.listMembers = asyncHandler(async (req, res) => {
 });
 
 exports.createMember = asyncHandler(async (req, res) => {
-  const event = await Event.findOne({ _id: req.params.eventId, owner: req.user._id }).select('_id owner title date');
+  const event = await Event.findOne({ _id: req.params.eventId, owner: req.user._id }).select('_id owner title date plan planExpiresAt');
   if (!event) {
     const error = new Error('Evento no encontrado');
     error.statusCode = 404;
     throw error;
   }
   const email = normalizeEmail(req.validated.body.email);
+  const limits = getEffectivePlanLimits(req.user, event);
+  const maxCollaborators = Number(limits.collaborators || 0);
+  if (maxCollaborators <= 0) {
+    const error = new Error('Los colaboradores internos están disponibles desde el plan Essential');
+    error.statusCode = 402;
+    error.code = 'PLAN_UPGRADE_REQUIRED';
+    error.feature = 'collaborators';
+    throw error;
+  }
+  const existingMember = await EventMember.findOne({ event: event._id, email }).select('_id status');
+  if (!existingMember || existingMember.status === 'disabled') {
+    const activeMembers = await EventMember.countDocuments({ event: event._id, status: { $ne: 'disabled' } });
+    if (activeMembers >= maxCollaborators) {
+      const error = new Error(`Tu plan actual permite hasta ${maxCollaborators} colaborador(es) interno(s) por evento`);
+      error.statusCode = 402;
+      error.code = 'PLAN_UPGRADE_REQUIRED';
+      error.feature = 'collaborators';
+      throw error;
+    }
+  }
   const user = await User.findOne({ email }).select('_id name email');
   const invite = buildInviteToken();
   const member = await EventMember.findOneAndUpdate(

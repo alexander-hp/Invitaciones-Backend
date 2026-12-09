@@ -1,5 +1,7 @@
 const Invitation = require('../models/Invitation');
+const Event = require('../models/Event');
 const VisualDesignRevision = require('../models/VisualDesignRevision');
+const { getEffectivePlanLimits } = require('../config/plans');
 const asyncHandler = require('../utils/asyncHandler');
 
 async function ownedInvitation(id, owner) {
@@ -12,17 +14,25 @@ async function ownedInvitation(id, owner) {
   return invitation;
 }
 
+async function maxRevisionsForInvitation(invitation, user) {
+  const event = invitation?.event ? await Event.findById(invitation.event).select('_id plan planExpiresAt') : null;
+  const limits = getEffectivePlanLimits(user, event);
+  return Math.max(1, Number(limits?.design_history || 20));
+}
+
 exports.list = asyncHandler(async (req, res) => {
-  await ownedInvitation(req.params.id, req.user._id);
+  const invitation = await ownedInvitation(req.params.id, req.user._id);
+  const maxRevisions = await maxRevisionsForInvitation(invitation, req.user);
   const revisions = await VisualDesignRevision.find({ invitation: req.params.id, owner: req.user._id })
     .select('label design createdAt updatedAt')
     .sort('-createdAt')
-    .limit(20);
-  res.json({ revisions });
+    .limit(maxRevisions);
+  res.json({ revisions, maxRevisions });
 });
 
 exports.create = asyncHandler(async (req, res) => {
   const invitation = await ownedInvitation(req.params.id, req.user._id);
+  const maxRevisions = await maxRevisionsForInvitation(invitation, req.user);
   const revision = await VisualDesignRevision.create({
     owner: req.user._id,
     event: invitation.event,
@@ -32,10 +42,10 @@ exports.create = asyncHandler(async (req, res) => {
   });
   const stale = await VisualDesignRevision.find({ invitation: invitation._id, owner: req.user._id })
     .sort('-createdAt')
-    .skip(20)
+    .skip(maxRevisions)
     .select('_id');
   if (stale.length) await VisualDesignRevision.deleteMany({ _id: { $in: stale.map((item) => item._id) } });
-  res.status(201).json({ revision });
+  res.status(201).json({ revision, maxRevisions });
 });
 
 exports.restore = asyncHandler(async (req, res) => {

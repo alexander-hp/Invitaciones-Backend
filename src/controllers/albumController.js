@@ -5,7 +5,7 @@ const Guest = require('../models/Guest');
 const Invitation = require('../models/Invitation');
 const User = require('../models/User');
 const env = require('../config/env');
-const { assertEffectivePlanFeature } = require('../config/plans');
+const { assertEffectivePlanFeature, getEffectivePlanLimits } = require('../config/plans');
 const asyncHandler = require('../utils/asyncHandler');
 const { verifyGuestSession, verifyGuestSessionForEvent } = require('../utils/guestSession');
 const { initialModerationStatus, notifyReviewStatus } = require('../utils/moderation');
@@ -59,7 +59,14 @@ exports.uploadPublic = asyncHandler(async (req, res) => {
   }
   const owner = await User.findById(invitation.owner).select('plan subscriptionPlan subscriptionStatus subscriptionCurrentPeriodEnd');
   const event = await Event.findById(invitation.event).select('_id plan planExpiresAt');
-  assertEffectivePlanFeature(owner, event, 'guestAlbum', 'El album colaborativo requiere Evento Individual o Pro');
+  assertEffectivePlanFeature(owner, event, 'collective_album', 'El álbum colectivo está disponible desde el plan Essential');
+  const limits = getEffectivePlanLimits(owner, event);
+  const currentPhotos = await AlbumAsset.countDocuments({ event: invitation.event, status: { $ne: 'rejected' } });
+  if (limits.album_photos && currentPhotos >= limits.album_photos) {
+    const error = new Error(`Este evento alcanzó el límite de ${limits.album_photos} fotografías del plan actual`);
+    error.statusCode = 402;
+    throw error;
+  }
 
   const guest = req.publicGuest || null;
   const email = req.body.email ? String(req.body.email).toLowerCase().trim() : '';
@@ -131,7 +138,14 @@ exports.uploadPublicEvent = asyncHandler(async (req, res) => {
     throw error;
   }
   const owner = await User.findById(event.owner).select('plan subscriptionPlan subscriptionStatus subscriptionCurrentPeriodEnd');
-  assertEffectivePlanFeature(owner, event, 'guestAlbum', 'El album colaborativo requiere Evento Individual o Pro');
+  assertEffectivePlanFeature(owner, event, 'collective_album', 'El álbum colectivo está disponible desde el plan Essential');
+  const limits = getEffectivePlanLimits(owner, event);
+  const currentPhotos = await AlbumAsset.countDocuments({ event: event._id, status: { $ne: 'rejected' } });
+  if (limits.album_photos && currentPhotos >= limits.album_photos) {
+    const error = new Error(`Este evento alcanzó el límite de ${limits.album_photos} fotografías del plan actual`);
+    error.statusCode = 402;
+    throw error;
+  }
 
   let guest = null;
   const email = req.body.email ? String(req.body.email).toLowerCase().trim() : '';
@@ -186,7 +200,7 @@ exports.uploadPublicEvent = asyncHandler(async (req, res) => {
 
 exports.list = asyncHandler(async (req, res) => {
   const { event, ownerPlanUser } = await requireEventAccess({ eventId: req.params.eventId, user: req.user, permission: 'review_album', select: '_id plan planExpiresAt title externalContent' });
-  assertEffectivePlanFeature(ownerPlanUser, event, 'guestAlbum', 'El album colaborativo requiere Evento Individual o Pro');
+  assertEffectivePlanFeature(ownerPlanUser, event, 'collective_album', 'El álbum colectivo está disponible desde el plan Essential');
   const assets = await AlbumAsset.find({ owner: event.owner, event: event._id }).sort('-createdAt');
   res.json({ assets });
 });
@@ -200,7 +214,7 @@ exports.publicApproved = asyncHandler(async (req, res) => {
   }
   const owner = await User.findById(invitation.owner).select('plan subscriptionPlan subscriptionStatus subscriptionCurrentPeriodEnd');
   const event = await Event.findById(invitation.event).select('_id plan planExpiresAt');
-  assertEffectivePlanFeature(owner, event, 'guestAlbum', 'El album colaborativo requiere Evento Individual o Pro');
+  assertEffectivePlanFeature(owner, event, 'collective_album', 'El álbum colectivo está disponible desde el plan Essential');
   const assets = await AlbumAsset.find({ invitation: invitation._id, status: 'approved' })
     .select('url uploaderName createdAt tags')
     .sort('-createdAt')
@@ -221,7 +235,7 @@ exports.publicEventApproved = asyncHandler(async (req, res) => {
     throw error;
   }
   const owner = await User.findById(event.owner).select('plan subscriptionPlan subscriptionStatus subscriptionCurrentPeriodEnd');
-  assertEffectivePlanFeature(owner, event, 'guestAlbum', 'El album colaborativo requiere Evento Individual o Pro');
+  assertEffectivePlanFeature(owner, event, 'collective_album', 'El álbum colectivo está disponible desde el plan Essential');
   const assets = await AlbumAsset.find({ event: event._id, status: 'approved' })
     .select('url uploaderName createdAt tags')
     .sort('-createdAt')
@@ -231,7 +245,7 @@ exports.publicEventApproved = asyncHandler(async (req, res) => {
 
 exports.update = asyncHandler(async (req, res) => {
   const { event, ownerPlanUser } = await requireEventAccess({ eventId: req.params.eventId, user: req.user, permission: 'review_album', select: '_id plan planExpiresAt externalContent' });
-  assertEffectivePlanFeature(ownerPlanUser, event, 'guestAlbum', 'El album colaborativo requiere Evento Individual o Pro');
+  assertEffectivePlanFeature(ownerPlanUser, event, 'collective_album', 'El álbum colectivo está disponible desde el plan Essential');
   
   const updateData = {};
   if (req.validated.body.status) {

@@ -54,6 +54,12 @@ const eventBody = z.object({
     brandLabel: z.string().max(120).optional().or(z.literal('')),
     welcomeMessage: z.string().max(600).optional().or(z.literal(''))
   }).strict().optional(),
+  guestPortalSettings: z.object({
+    albumEnabled: z.boolean().optional(),
+    songsEnabled: z.boolean().optional(),
+    dedicationsEnabled: z.boolean().optional(),
+    passEnabled: z.boolean().optional()
+  }).strict().optional(),
   externalContent: z.object({
     coverImageUrl: z.string().url().optional().or(z.literal('')),
     heroImageUrl: z.string().url().optional().or(z.literal('')),
@@ -223,11 +229,26 @@ const songRequestBody = z.object({
 }).strict().refine((body) => body.title || body.query || body.url || body.sourceUrl, 'Se requiere cancion, busqueda o link');
 const dedicationStatusBody = z.object({ status: z.enum(['pending', 'approved', 'rejected', 'hidden']) }).strict();
 const publicEmailBody = z.object({ email: z.string().email() }).strict();
+const accessLinkSectionsBody = z.object({
+  album: z.boolean().optional(),
+  songs: z.boolean().optional(),
+  dedications: z.boolean().optional(),
+  pass: z.boolean().optional(),
+  checkIn: z.boolean().optional(),
+  dj: z.boolean().optional(),
+  clientView: z.boolean().optional(),
+  integrationApi: z.boolean().optional()
+}).strict();
 const accessLinkBody = z.object({
   role: z.enum(['check_in', 'album_review', 'photographer', 'album_view', 'client_view', 'guest_ops', 'dj', 'integration_api', 'guest_portal']),
   label: z.string().max(120).optional(),
-  days: z.number().int().min(1).max(90).optional()
+  days: z.number().int().min(1).max(90).optional(),
+  sections: accessLinkSectionsBody.optional()
 }).strict();
+const accessLinkUpdateBody = z.object({
+  label: z.string().max(120).optional(),
+  sections: accessLinkSectionsBody.nullable().optional()
+}).strict().refine((body) => Object.keys(body).length > 0, 'Se requiere al menos un campo');
 const memberPermission = z.enum([
   'view_event',
   'edit_event',
@@ -287,6 +308,7 @@ router.get('/:eventId/dedications', dedicationController.listAdmin);
 router.patch('/:eventId/dedications/:dedicationId', validate(z.object({ body: dedicationStatusBody })), dedicationController.updateAdmin);
 router.get('/:eventId/access-links', controller.listAccessLinks);
 router.post('/:eventId/access-links', validate(z.object({ body: accessLinkBody })), controller.createAccessLink);
+router.patch('/:eventId/access-links/:linkId', validate(z.object({ body: accessLinkUpdateBody })), controller.updateAccessLink);
 router.delete('/:eventId/access-links/:linkId', controller.revokeAccessLink);
 router.get('/:eventId/members', controller.listMembers);
 router.post('/:eventId/members', validate(z.object({ body: memberBody })), controller.createMember);

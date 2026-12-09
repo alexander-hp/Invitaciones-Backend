@@ -2,18 +2,20 @@ const mongoose = require('mongoose');
 const EventLog = require('../models/EventLog');
 const asyncHandler = require('../utils/asyncHandler');
 const { requireEventAccess } = require('../utils/eventAccess');
+const { assertEffectivePlanFeature } = require('../config/plans');
 
 /**
  * Obtiene la lista paginada y filtrada de logs estrictamente para un evento específico.
  */
 exports.list = asyncHandler(async (req, res) => {
   const { eventId } = req.params;
-  await requireEventAccess({
+  const { event, ownerPlanUser } = await requireEventAccess({
     eventId,
     user: req.user,
     permission: 'view_event',
-    select: '_id title owner'
+    select: '_id title owner plan planExpiresAt'
   });
+  assertEffectivePlanFeature(ownerPlanUser, event, 'audit_log', 'La bitácora de auditoría está disponible desde el plan Signature');
 
   const page = Math.max(1, parseInt(req.query.page || '1', 10));
   const limit = Math.min(100, Math.max(1, parseInt(req.query.limit || '25', 10)));
