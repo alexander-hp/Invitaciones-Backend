@@ -26,6 +26,7 @@ module.exports = {
   facebookAppSecret: process.env.FACEBOOK_APP_SECRET || '',
   appleClientId: process.env.APPLE_CLIENT_ID || '',
   allowUnverifiedSocialLogin: String(process.env.ALLOW_UNVERIFIED_SOCIAL_LOGIN || (nodeEnv === 'production' ? 'false' : 'true')).toLowerCase() === 'true',
+  allowDevPlanSwitch: String(process.env.ALLOW_DEV_PLAN_SWITCH || (nodeEnv === 'production' ? 'false' : 'true')).toLowerCase() === 'true',
   publicBaseUrl: process.env.PUBLIC_BASE_URL || 'http://localhost:4200',
   awsRegion: process.env.AWS_REGION || 'us-east-1',
   s3Bucket: process.env.AWS_S3_BUCKET || '',

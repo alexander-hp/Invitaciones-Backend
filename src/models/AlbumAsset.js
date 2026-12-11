@@ -10,6 +10,7 @@ const albumAssetSchema = new mongoose.Schema({
   uploaderEmail: { type: String, lowercase: true, trim: true },
   key: { type: String, required: true },
   url: { type: String, required: true },
+  size: { type: Number, min: 0 },
   status: { type: String, enum: ['pending', 'approved', 'rejected'], default: 'pending', index: true },
   tags: [{ type: String, trim: true }],
   reviewedAt: Date

@@ -181,7 +181,12 @@ async function applySubscriptionObject(subscription) {
 }
 
 exports.listPlans = asyncHandler(async (_req, res) => {
-  res.json({ plans: canonicalPlans(), groups: groupedPlans(), catalog: COMMERCIAL_CATALOG });
+  res.json({
+    plans: canonicalPlans(),
+    groups: groupedPlans(),
+    catalog: COMMERCIAL_CATALOG,
+    devPlanSwitchEnabled: env.allowDevPlanSwitch
+  });
 });
 
 exports.status = asyncHandler(async (req, res) => {
@@ -213,7 +218,8 @@ exports.status = asyncHandler(async (req, res) => {
     eventPlanExpiresAt: event?.planExpiresAt,
     eventMode: event?.mode,
     payments,
-    inheritedFromEventOwner: event ? String(event.owner) !== String(req.user._id) : false
+    inheritedFromEventOwner: event ? String(event.owner) !== String(req.user._id) : false,
+    devPlanSwitchEnabled: env.allowDevPlanSwitch
   });
 });
 
@@ -283,6 +289,101 @@ exports.createCheckout = asyncHandler(async (req, res) => {
   payment.stripeCustomerId = session.customer || req.user.stripeCustomerId;
   await payment.save();
   res.json({ checkoutUrl: session.url, sessionId: session.id, payment });
+});
+
+exports.devSwitchPlan = asyncHandler(async (req, res) => {
+  if (!env.allowDevPlanSwitch) {
+    const error = new Error('El cambio directo de plan para pruebas no esta habilitado en este entorno.');
+    error.statusCode = 403;
+    throw error;
+  }
+
+  const payload = req.validated.body;
+  const planKey = payload.package === 'free' ? 'free' : resolveRequestedPlan(payload);
+  const selected = getPlanDefinition(planKey);
+  if (!selected) {
+    const error = new Error('Plan invalido');
+    error.statusCode = 400;
+    throw error;
+  }
+
+  const now = new Date();
+  const expiresAt = planExpiresAt(now, selected.key);
+  const user = await User.findById(req.user._id);
+  if (!user) {
+    const error = new Error('Usuario no encontrado');
+    error.statusCode = 404;
+    throw error;
+  }
+
+  const event = await eventForCheckout({ payload, owner: req.user._id });
+
+  if (selected.scope === 'account') {
+    const isStudio = selected.key.startsWith('planner_studio');
+    user.plan = isStudio ? 'planner_studio' : 'pro';
+    user.subscriptionPlan = selected.key;
+    user.subscriptionStatus = 'active';
+    user.subscriptionCurrentPeriodEnd = expiresAt;
+    await user.save();
+
+    return res.json({
+      devSwitched: true,
+      plan: selected.key,
+      planDefinition: selected,
+      subscriptionPlan: user.subscriptionPlan,
+      subscriptionStatus: user.subscriptionStatus,
+      subscriptionActive: true,
+      subscriptionCurrentPeriodEnd: user.subscriptionCurrentPeriodEnd,
+      eventPlan: event ? normalizePlan(event.plan) : undefined,
+      eventPlanDefinition: event ? getEffectivePlanDefinition(user, event) : undefined,
+      message: `Plan de cuenta cambiado a ${selected.name} (modo pruebas).`
+    });
+  }
+
+  // Plan por evento o Free: desactivamos suscripción Planner de la cuenta para que no opaque el plan de prueba
+  user.plan = event ? 'free' : (['free', 'essential', 'signature', 'experience'].includes(selected.key) ? selected.key : 'free');
+  user.subscriptionPlan = undefined;
+  user.subscriptionStatus = 'inactive';
+  user.subscriptionCurrentPeriodEnd = undefined;
+  await user.save();
+
+  if (event) {
+    event.plan = selected.key;
+    event.planActivatedAt = selected.key === 'free' ? undefined : now;
+    event.planExpiresAt = selected.key === 'free' ? undefined : expiresAt;
+    await event.save();
+
+    return res.json({
+      devSwitched: true,
+      plan: normalizePlan(user.plan),
+      planDefinition: getPlanDefinition(user.plan),
+      subscriptionStatus: 'inactive',
+      subscriptionActive: false,
+      eventPlan: normalizePlan(event.plan),
+      eventPlanDefinition: getEffectivePlanDefinition(user, event),
+      message: `Plan del evento "${event.title}" cambiado a ${selected.name} (modo pruebas).`
+    });
+  }
+
+  await Event.updateMany(
+    { owner: req.user._id },
+    {
+      $set: {
+        plan: selected.key,
+        planActivatedAt: selected.key === 'free' ? null : now,
+        planExpiresAt: selected.key === 'free' ? null : (expiresAt || null)
+      }
+    }
+  );
+
+  return res.json({
+    devSwitched: true,
+    plan: selected.key,
+    planDefinition: selected,
+    subscriptionStatus: 'inactive',
+    subscriptionActive: false,
+    message: `Plan cambiado a ${selected.name} para tu cuenta y tus eventos (modo pruebas).`
+  });
 });
 
 exports.webhook = asyncHandler(async (req, res) => {

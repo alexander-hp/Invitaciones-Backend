@@ -87,6 +87,7 @@ exports.uploadPublic = asyncHandler(async (req, res) => {
     uploaderEmail: guest?.email || email,
     key: upload.key,
     url: upload.url,
+    size: req.file?.size,
     status,
     reviewedAt: status === 'approved' ? new Date() : undefined
   });
@@ -173,6 +174,7 @@ exports.uploadPublicEvent = asyncHandler(async (req, res) => {
     uploaderEmail: email || guest?.email,
     key: upload.key,
     url: upload.url,
+    size: req.file?.size,
     status,
     reviewedAt: status === 'approved' ? new Date() : undefined
   });
