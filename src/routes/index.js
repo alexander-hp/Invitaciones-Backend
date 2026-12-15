@@ -18,6 +18,7 @@ const visualDesignTemplates = require('./visualDesignTemplateRoutes');
 const locations = require('./locationRoutes');
 const analytics = require('./analyticsRoutes');
 const adminStorage = require('./adminStorageRoutes');
+const serviceRequests = require('./serviceRequestRoutes');
 
 const router = express.Router();
 
@@ -39,6 +40,8 @@ router.use('/visual-design-templates', visualDesignTemplates);
 router.use('/locations', locations);
 router.use('/analytics', analytics);
 router.use('/admin/storage', adminStorage);
+router.use('/service-requests', serviceRequests.userRouter);
+router.use('/admin/service-requests', serviceRequests.adminRouter);
 router.use('/webhooks/whatsapp', whatsappWebhooks);
 
 module.exports = router;

@@ -11,7 +11,7 @@ const { logEventActivity } = require('../services/eventLogService');
 const { requireEventAccess } = require('../utils/eventAccess');
 const emailService = require('../services/emailService');
 const env = require('../config/env');
-const { getEffectivePlanLimits, assertEffectivePlanFeature } = require('../config/plans');
+const { getPlanDefinition, getEffectivePlanLimits, assertEffectivePlanFeature, isSubscriptionActive, normalizePlan } = require('../config/plans');
 
 function normalizeEmail(email) {
   return String(email || '').toLowerCase().trim();
@@ -194,6 +194,30 @@ exports.list = asyncHandler(async (req, res) => {
 });
 
 exports.create = asyncHandler(async (req, res) => {
+  if (isSubscriptionActive(req.user)) {
+    const subDef = getPlanDefinition(normalizePlan(req.user.subscriptionPlan || req.user.plan));
+    const lim = subDef?.plannerLimits;
+    if (lim) {
+      const now = new Date();
+      const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+      const [activeCount, monthCount] = await Promise.all([
+        Event.countDocuments({ owner: req.user._id, status: { $ne: 'archived' }, date: { $gte: new Date(now.getFullYear(), now.getMonth(), now.getDate()) } }),
+        Event.countDocuments({ owner: req.user._id, createdAt: { $gte: monthStart } })
+      ]);
+      if (activeCount >= lim.activeEvents) {
+        const error = new Error(`Alcanzaste el límite de ${lim.activeEvents} eventos activos simultáneos de tu suscripción ${subDef.name}.`);
+        error.statusCode = 402;
+        error.code = 'PLAN_UPGRADE_REQUIRED';
+        throw error;
+      }
+      if (monthCount >= lim.newEventsPerMonth) {
+        const error = new Error(`Alcanzaste el límite de ${lim.newEventsPerMonth} eventos nuevos este mes de tu suscripción ${subDef.name}.`);
+        error.statusCode = 402;
+        error.code = 'PLAN_UPGRADE_REQUIRED';
+        throw error;
+      }
+    }
+  }
   const payload = await ensureExternalPortalPayload(req.validated.body);
   const event = await Event.create({ ...payload, owner: req.user._id });
   res.status(201).json({ event });

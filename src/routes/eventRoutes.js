@@ -40,7 +40,7 @@ const messageTypeBody = z.object({
   { message: 'Ingresa una URL externa válida para enviar un enlace externo', path: ['externalUrl'] }
 );
 const eventBody = z.object({
-  mode: z.enum(['invitation', 'external_dashboard']).optional(),
+  mode: z.enum(['invitation', 'external_dashboard', 'standalone_album']).optional(),
   externalSiteUrl: z.string().url().optional().or(z.literal('')),
   externalSiteLabel: z.string().max(120).optional().or(z.literal('')),
   externalPortalSlug: z.string().min(3).max(80).regex(/^[a-z0-9-]+$/).optional().or(z.literal('')),

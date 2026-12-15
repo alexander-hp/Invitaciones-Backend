@@ -9,7 +9,7 @@ const musicCueSchema = new mongoose.Schema({
 
 const eventSchema = new mongoose.Schema({
   owner: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
-  mode: { type: String, enum: ['invitation', 'external_dashboard'], default: 'invitation', index: true },
+  mode: { type: String, enum: ['invitation', 'external_dashboard', 'standalone_album'], default: 'invitation', index: true },
   externalSiteUrl: { type: String, trim: true },
   externalSiteLabel: { type: String, trim: true },
   externalPortalSlug: { type: String, lowercase: true, trim: true, unique: true, sparse: true, index: true },
@@ -165,6 +165,12 @@ const eventSchema = new mongoose.Schema({
   },
   planActivatedAt: Date,
   planExpiresAt: Date,
+  addons: [{
+    packageKey: { type: String, required: true, trim: true },
+    quantity: { type: Number, default: 1, min: 1 },
+    paymentId: { type: mongoose.Schema.Types.ObjectId, ref: 'Payment' },
+    activatedAt: { type: Date, default: Date.now }
+  }],
   status: { type: String, enum: ['draft', 'published', 'archived'], default: 'draft' }
 }, { timestamps: true });
 

@@ -58,8 +58,7 @@ exports.uploadPublic = asyncHandler(async (req, res) => {
     throw error;
   }
   const owner = await User.findById(invitation.owner).select('plan subscriptionPlan subscriptionStatus subscriptionCurrentPeriodEnd');
-  const event = await Event.findById(invitation.event).select('_id plan planExpiresAt');
-  assertEffectivePlanFeature(owner, event, 'collective_album', 'El álbum colectivo está disponible desde el plan Essential');
+  const event = await Event.findById(invitation.event).select('_id plan planExpiresAt addons');
   const limits = getEffectivePlanLimits(owner, event);
   const currentPhotos = await AlbumAsset.countDocuments({ event: invitation.event, status: { $ne: 'rejected' } });
   if (limits.album_photos && currentPhotos >= limits.album_photos) {
@@ -129,17 +128,16 @@ exports.removeOwnPendingInvitationAsset = asyncHandler(async (req, res) => {
 exports.uploadPublicEvent = asyncHandler(async (req, res) => {
   const event = await Event.findOne({
     externalPortalSlug: req.params.portalSlug,
-    mode: 'external_dashboard',
+    mode: { $in: ['external_dashboard', 'standalone_album'] },
     externalPortalEnabled: { $ne: false },
     'externalPortalSettings.albumEnabled': { $ne: false }
-  }).select('_id owner plan planExpiresAt externalPortalSettings');
+  }).select('_id owner plan planExpiresAt addons externalPortalSettings');
   if (!event) {
     const error = new Error('Album no disponible');
     error.statusCode = 404;
     throw error;
   }
   const owner = await User.findById(event.owner).select('plan subscriptionPlan subscriptionStatus subscriptionCurrentPeriodEnd');
-  assertEffectivePlanFeature(owner, event, 'collective_album', 'El álbum colectivo está disponible desde el plan Essential');
   const limits = getEffectivePlanLimits(owner, event);
   const currentPhotos = await AlbumAsset.countDocuments({ event: event._id, status: { $ne: 'rejected' } });
   if (limits.album_photos && currentPhotos >= limits.album_photos) {

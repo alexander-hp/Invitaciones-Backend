@@ -521,8 +521,229 @@ function effectivePlanKey(user, event) {
   return 'free';
 }
 
+const EXTRA_PACKAGE_DEFINITIONS = {
+  addon_white_label: {
+    key: 'addon_white_label',
+    name: 'Ocultar marca Velisse',
+    category: 'addon',
+    amount: 2000,
+    billingType: 'one_time',
+    scope: 'event',
+    requiresEvent: true,
+    minPlanKey: 'essential',
+    stripePriceEnv: 'STRIPE_PRICE_ADDON_WHITE_LABEL'
+  },
+  addon_extra_guests: {
+    key: 'addon_extra_guests',
+    name: '100 invitados adicionales',
+    category: 'addon',
+    amount: 4900,
+    billingType: 'one_time',
+    scope: 'event',
+    requiresEvent: true,
+    stripePriceEnv: 'STRIPE_PRICE_ADDON_EXTRA_GUESTS'
+  },
+  addon_extra_photos: {
+    key: 'addon_extra_photos',
+    name: '1,000 fotografías adicionales',
+    category: 'addon',
+    amount: 7900,
+    billingType: 'one_time',
+    scope: 'event',
+    requiresEvent: true,
+    stripePriceEnv: 'STRIPE_PRICE_ADDON_EXTRA_PHOTOS'
+  },
+  addon_dj: {
+    key: 'addon_dj',
+    name: 'Cabina DJ',
+    category: 'addon',
+    amount: 4900,
+    billingType: 'one_time',
+    scope: 'event',
+    requiresEvent: true,
+    stripePriceEnv: 'STRIPE_PRICE_ADDON_DJ'
+  },
+  addon_premium_template: {
+    key: 'addon_premium_template',
+    name: 'Plantilla premium',
+    category: 'addon',
+    amount: 4900,
+    billingType: 'one_time',
+    scope: 'event',
+    requiresEvent: false,
+    stripePriceEnv: 'STRIPE_PRICE_ADDON_PREMIUM_TEMPLATE'
+  },
+  addon_extra_collaborators: {
+    key: 'addon_extra_collaborators',
+    name: '5 colaboradores adicionales',
+    category: 'addon',
+    amount: 2900,
+    billingType: 'one_time',
+    scope: 'event',
+    requiresEvent: true,
+    stripePriceEnv: 'STRIPE_PRICE_ADDON_EXTRA_COLLABORATORS'
+  },
+  addon_extension: {
+    key: 'addon_extension',
+    name: 'Extensión de vigencia de 6 meses',
+    category: 'addon',
+    amount: 4900,
+    billingType: 'one_time',
+    scope: 'event',
+    requiresEvent: true,
+    extensionMonths: 6,
+    stripePriceEnv: 'STRIPE_PRICE_ADDON_EXTENSION'
+  },
+  product_album_basic: {
+    key: 'product_album_basic',
+    name: 'Álbum independiente básico',
+    category: 'product',
+    amount: 9900,
+    billingType: 'one_time',
+    scope: 'event',
+    requiresEvent: false,
+    stripePriceEnv: 'STRIPE_PRICE_PRODUCT_ALBUM_BASIC'
+  },
+  product_album_large: {
+    key: 'product_album_large',
+    name: 'Álbum de 2,000 fotos',
+    category: 'product',
+    amount: 19900,
+    billingType: 'one_time',
+    scope: 'event',
+    requiresEvent: false,
+    stripePriceEnv: 'STRIPE_PRICE_PRODUCT_ALBUM_LARGE'
+  },
+  product_renewal: {
+    key: 'product_renewal',
+    name: 'Renovación anual',
+    category: 'product',
+    amount: 8900,
+    billingType: 'one_time',
+    scope: 'event',
+    requiresEvent: true,
+    extensionMonths: 12,
+    stripePriceEnv: 'STRIPE_PRICE_PRODUCT_RENEWAL'
+  },
+  service_assistance: {
+    key: 'service_assistance',
+    name: 'Configuración asistida de 30 min',
+    category: 'service',
+    amount: 19900,
+    billingType: 'one_time',
+    scope: 'account',
+    requiresEvent: false,
+    stripePriceEnv: 'STRIPE_PRICE_SERVICE_ASSISTANCE'
+  },
+  service_custom_design: {
+    key: 'service_custom_design',
+    name: 'Diseño profesional desde cero',
+    category: 'service',
+    amount: 99900,
+    billingType: 'one_time',
+    scope: 'account',
+    requiresEvent: false,
+    stripePriceEnv: 'STRIPE_PRICE_SERVICE_CUSTOM_DESIGN'
+  },
+  service_concierge: {
+    key: 'service_concierge',
+    name: 'Velisse Concierge',
+    category: 'concierge',
+    amount: 99900,
+    billingType: 'one_time',
+    scope: 'account',
+    requiresEvent: false,
+    stripePriceEnv: 'STRIPE_PRICE_SERVICE_CONCIERGE'
+  }
+};
+
+function getExtraPackageDefinition(packageKey) {
+  return EXTRA_PACKAGE_DEFINITIONS[packageKey] || null;
+}
+
+function getCheckoutItemDefinition(packageKey) {
+  if (EXTRA_PACKAGE_DEFINITIONS[packageKey]) {
+    return { ...EXTRA_PACKAGE_DEFINITIONS[packageKey], isExtra: true };
+  }
+  const normalized = normalizePlan(packageKey);
+  if (PLAN_DEFINITIONS[normalized]) {
+    return { ...PLAN_DEFINITIONS[normalized], isExtra: false };
+  }
+  return null;
+}
+
+function applyEventAddonsToDefinition(planDef, event) {
+  const addons = Array.isArray(event?.addons) ? event.addons : [];
+  if (!addons.length) return planDef;
+
+  const limits = { ...planDef.limits };
+  let extraMonths = 0;
+
+  for (const addon of addons) {
+    const qty = Math.max(1, Number(addon.quantity || 1));
+    switch (addon.packageKey) {
+      case 'addon_white_label':
+        limits.white_label = true;
+        limits.whiteLabel = true;
+        break;
+      case 'addon_extra_guests':
+        limits.guests = (Number(limits.guests) || 25) + 100 * qty;
+        break;
+      case 'addon_extra_photos':
+        limits.album_photos = (Number(limits.album_photos) || 20) + 1000 * qty;
+        limits.albumStorageBytes = (Number(limits.albumStorageBytes) || 100 * 1024 * 1024) + 2048 * 1024 * 1024 * qty;
+        limits.album_storage = `${Math.round((limits.albumStorageBytes / (1024 * 1024 * 1024)) * 10) / 10} GB`;
+        break;
+      case 'addon_dj':
+        limits.dj = true;
+        limits.song_requests = true;
+        limits.youtube = true;
+        break;
+      case 'addon_extra_collaborators':
+        limits.collaborators = (Number(limits.collaborators) || 0) + 5 * qty;
+        break;
+      case 'addon_extension':
+        extraMonths += 6 * qty;
+        break;
+      case 'product_renewal':
+        extraMonths += 12 * qty;
+        break;
+      case 'product_album_basic':
+      case 'product_album_large': {
+        const targetPhotos = addon.packageKey === 'product_album_large' ? 2000 * qty : 250 * qty;
+        limits.collective_album = true;
+        limits.guestAlbum = true;
+        limits.swipe_moderation = true;
+        limits.themed_albums = true;
+        limits.grid = true;
+        limits.live_slideshow = true;
+        limits.memory_book = true;
+        limits.guest_photo_search = true;
+        limits.album_photos = Math.max(Number(limits.album_photos) || 20, targetPhotos);
+        if (addon.packageKey === 'product_album_large') {
+          limits.album_storage = '5 GB';
+          limits.albumStorageBytes = Math.max(Number(limits.albumStorageBytes) || 0, 5120 * 1024 * 1024);
+        }
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  if (extraMonths > 0 && limits.validity) {
+    limits.validity = `${limits.validity} (+${extraMonths}m extra)`;
+  }
+
+  return {
+    ...planDef,
+    limits
+  };
+}
+
 function getEffectivePlanDefinition(user, event) {
-  return getPlanDefinition(effectivePlanKey(user, event));
+  const baseDef = getPlanDefinition(effectivePlanKey(user, event));
+  return applyEventAddonsToDefinition(baseDef, event);
 }
 
 function getEffectivePlanLimits(user, event) {
@@ -584,9 +805,12 @@ function planExpiresAt(fromDate, planKey) {
 module.exports = {
   COMMERCIAL_CATALOG,
   PLAN_DEFINITIONS,
+  EXTRA_PACKAGE_DEFINITIONS,
   LEGACY_PLAN_ALIASES,
   normalizePlan,
   getPlanDefinition,
+  getExtraPackageDefinition,
+  getCheckoutItemDefinition,
   getPlanLimits,
   isSubscriptionActive,
   isEventPlanActive,
