@@ -69,6 +69,7 @@ const devSwitchBody = z.object({
 router.get('/plans', protect, controller.listPlans);
 router.get('/status', protect, controller.status);
 router.post('/checkout', protect, validate(z.object({ body: checkoutBody })), controller.createCheckout);
+router.post('/confirm-session', protect, controller.confirmSession);
 router.post('/dev-switch-plan', protect, validate(z.object({ body: devSwitchBody })), controller.devSwitchPlan);
 // router.post('/webhook', controller.webhook);
 module.exports = router;

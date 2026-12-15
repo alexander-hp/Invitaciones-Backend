@@ -381,7 +381,7 @@ exports.createCheckout = asyncHandler(async (req, res) => {
   };
   const sessionPayload = {
     mode: checkoutMode,
-    success_url: `${env.clientUrl}/new/plan?payment=success`,
+    success_url: `${env.clientUrl}/new/plan?payment=success&session_id={CHECKOUT_SESSION_ID}`,
     cancel_url: `${env.clientUrl}/new/plan?payment=cancelled`,
     line_items: [lineItemForPlan(selected, payload.stripePriceId)],
     metadata
@@ -400,6 +400,81 @@ exports.createCheckout = asyncHandler(async (req, res) => {
   payment.stripeCustomerId = session.customer || req.user.stripeCustomerId;
   await payment.save();
   res.json({ checkoutUrl: session.url, sessionId: session.id, payment });
+});
+
+exports.confirmSession = asyncHandler(async (req, res) => {
+  if (!stripe) {
+    return res.json({ confirmed: false, message: 'Stripe no está configurado.' });
+  }
+
+  const sessionId = String(req.body?.sessionId || req.query?.sessionId || '').trim();
+  const candidates = sessionId
+    ? await Payment.find({ owner: req.user._id, stripeSessionId: sessionId }).limit(1)
+    : await Payment.find({ owner: req.user._id, status: 'pending', stripeSessionId: { $exists: true, $ne: '' } })
+      .sort('-createdAt')
+      .limit(5);
+
+  const confirmedPayments = [];
+
+  for (const payment of candidates) {
+    if (payment.status === 'paid') {
+      confirmedPayments.push(payment);
+      continue;
+    }
+    if (!payment.stripeSessionId) continue;
+
+    let session;
+    try {
+      session = await stripe.checkout.sessions.retrieve(payment.stripeSessionId);
+    } catch (err) {
+      console.warn('[confirmSession] Stripe retrieve failed:', err.message);
+      continue;
+    }
+
+    if (session.payment_status === 'paid' || session.status === 'complete') {
+      payment.stripeCustomerId = session.customer || payment.stripeCustomerId;
+      payment.stripeSubscriptionId = session.subscription || payment.stripeSubscriptionId;
+
+      if (payment.billingType === 'subscription' && payment.scope === 'account') {
+        payment.status = 'paid';
+        payment.paidAt = new Date();
+        await payment.save();
+        let currentPeriodEnd;
+        if (session.subscription) {
+          try {
+            const sub = await stripe.subscriptions.retrieve(session.subscription);
+            currentPeriodEnd = sub.current_period_end;
+          } catch (_) {}
+        }
+        await applySubscriptionToUser({
+          userId: payment.owner,
+          planKey: payment.package,
+          status: 'active',
+          customerId: session.customer,
+          subscriptionId: session.subscription,
+          currentPeriodEnd
+        });
+      } else {
+        await activateOneTimePayment(payment, `session_${session.id}`);
+      }
+      confirmedPayments.push(payment);
+    }
+  }
+
+  if (!confirmedPayments.length) {
+    return res.json({
+      confirmed: false,
+      message: 'No se encontraron pagos completados pendientes de activar.'
+    });
+  }
+
+  const latest = confirmedPayments[0];
+  res.json({
+    confirmed: true,
+    count: confirmedPayments.length,
+    payment: latest,
+    message: `Pago confirmado en Stripe. «${latest.package}» activado correctamente.`
+  });
 });
 
 exports.devSwitchPlan = asyncHandler(async (req, res) => {
