@@ -66,10 +66,16 @@ const devSwitchBody = z.object({
   invitation: z.string().min(12).optional()
 }).strict();
 
+const plannerSlotBody = z.object({
+  eventId: z.string().min(12),
+  covered: z.boolean()
+}).strict();
+
 router.get('/plans', protect, controller.listPlans);
 router.get('/status', protect, controller.status);
 router.post('/checkout', protect, validate(z.object({ body: checkoutBody })), controller.createCheckout);
 router.post('/confirm-session', protect, controller.confirmSession);
+router.post('/planner-slots', protect, validate(z.object({ body: plannerSlotBody })), controller.updatePlannerSlot);
 router.post('/dev-switch-plan', protect, validate(z.object({ body: devSwitchBody })), controller.devSwitchPlan);
 // router.post('/webhook', controller.webhook);
 module.exports = router;

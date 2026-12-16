@@ -165,6 +165,8 @@ const eventSchema = new mongoose.Schema({
   },
   planActivatedAt: Date,
   planExpiresAt: Date,
+  plannerCovered: { type: Boolean, default: false, index: true },
+  plannerAssignedAt: Date,
   addons: [{
     packageKey: { type: String, required: true, trim: true },
     quantity: { type: Number, default: 1, min: 1 },

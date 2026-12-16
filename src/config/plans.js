@@ -508,7 +508,9 @@ function isEventPlanActive(event) {
 
 function effectivePlanKey(user, event) {
   const hasSub = isLegacyPro(user) || isSubscriptionActive(user);
-  const subKey = hasSub ? normalizePlan(user?.subscriptionPlan || user?.plan || 'planner_pro_monthly') : null;
+  const subKey = hasSub && (!event || event.plannerCovered === true)
+    ? normalizePlan(user?.subscriptionPlan || user?.plan || 'planner_pro_monthly')
+    : null;
   const evtKey = isEventPlanActive(event) ? normalizePlan(event.plan) : null;
 
   if (subKey && evtKey) {

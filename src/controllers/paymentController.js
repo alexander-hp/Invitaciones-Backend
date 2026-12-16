@@ -301,11 +301,31 @@ exports.listPlans = asyncHandler(async (_req, res) => {
   });
 });
 
+async function getPlannerUsageForUser(user) {
+  if (!isSubscriptionActive(user)) return null;
+  const subDef = getPlanDefinition(normalizePlan(user.subscriptionPlan || user.plan));
+  const lim = subDef?.plannerLimits;
+  if (!lim) return null;
+  const now = new Date();
+  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+  const [activeUsed, monthUsed] = await Promise.all([
+    Event.countDocuments({ owner: user._id, plannerCovered: true, status: { $ne: 'archived' } }),
+    Event.countDocuments({ owner: user._id, plannerCovered: true, plannerAssignedAt: { $gte: monthStart } })
+  ]);
+  return {
+    activeUsed,
+    activeLimit: lim.activeEvents,
+    monthUsed,
+    monthLimit: lim.newEventsPerMonth,
+    planName: subDef.name
+  };
+}
+
 exports.status = asyncHandler(async (req, res) => {
   let event = null;
   let ownerPlanUser = req.user;
   if (req.query.eventId) {
-    const access = await requireEventAccess({ eventId: req.query.eventId, user: req.user, permission: 'view_event', select: '_id title mode plan planActivatedAt planExpiresAt addons' });
+    const access = await requireEventAccess({ eventId: req.query.eventId, user: req.user, permission: 'view_event', select: '_id title mode plan planActivatedAt planExpiresAt plannerCovered plannerAssignedAt addons' });
     event = access.event;
     ownerPlanUser = access.ownerPlanUser;
   }
@@ -315,6 +335,7 @@ exports.status = asyncHandler(async (req, res) => {
   const accountUser = event ? ownerPlanUser : req.user;
   const subscriptionActive = isSubscriptionActive(accountUser);
   const accountPlan = subscriptionActive ? normalizePlan(accountUser.subscriptionPlan) : normalizePlan(accountUser.plan);
+  const plannerUsage = subscriptionActive ? await getPlannerUsageForUser(accountUser) : null;
 
   res.json({
     plan: accountPlan,
@@ -323,15 +344,68 @@ exports.status = asyncHandler(async (req, res) => {
     subscriptionStatus: accountUser.subscriptionStatus || 'inactive',
     subscriptionActive,
     subscriptionCurrentPeriodEnd: accountUser.subscriptionCurrentPeriodEnd,
+    plannerUsage,
     eventPlan: event ? normalizePlan(event.plan) : undefined,
     eventPlanDefinition: event ? getEffectivePlanDefinition(ownerPlanUser, event) : undefined,
     eventPlanActive: event ? isEventPlanActive(event) : undefined,
     eventPlanActivatedAt: event?.planActivatedAt,
     eventPlanExpiresAt: event?.planExpiresAt,
+    eventPlannerCovered: event ? Boolean(event.plannerCovered) : undefined,
     eventMode: event?.mode,
     payments,
     inheritedFromEventOwner: event ? String(event.owner) !== String(req.user._id) : false,
     devPlanSwitchEnabled: env.allowDevPlanSwitch
+  });
+});
+
+exports.updatePlannerSlot = asyncHandler(async (req, res) => {
+  if (!isSubscriptionActive(req.user)) {
+    const error = new Error('Necesitas una suscripción Wedding Planner activa para asignar cupos.');
+    error.statusCode = 402;
+    throw error;
+  }
+
+  const { eventId, covered } = req.validated.body;
+  const event = await Event.findOne({ _id: eventId, owner: req.user._id });
+  if (!event) {
+    const error = new Error('Evento no encontrado');
+    error.statusCode = 404;
+    throw error;
+  }
+
+  if (covered && !event.plannerCovered) {
+    const usage = await getPlannerUsageForUser(req.user);
+    if (usage && usage.activeUsed >= usage.activeLimit) {
+      const error = new Error(`Ya ocupaste tus ${usage.activeLimit} eventos activos simultáneos de ${usage.planName}. Libera uno o contrata su plan individual.`);
+      error.statusCode = 402;
+      throw error;
+    }
+    const now = new Date();
+    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+    const alreadyCountedThisMonth = event.plannerAssignedAt && new Date(event.plannerAssignedAt) >= monthStart;
+    if (usage && !alreadyCountedThisMonth && usage.monthUsed >= usage.monthLimit) {
+      const error = new Error(`Ya asignaste tus ${usage.monthLimit} eventos nuevos de este mes en ${usage.planName}. Puedes pagar este evento por separado o esperar al próximo ciclo.`);
+      error.statusCode = 402;
+      throw error;
+    }
+    event.plannerCovered = true;
+    if (!alreadyCountedThisMonth) {
+      event.plannerAssignedAt = now;
+    }
+    await event.save();
+  } else if (!covered && event.plannerCovered) {
+    event.plannerCovered = false;
+    await event.save();
+  }
+
+  const plannerUsage = await getPlannerUsageForUser(req.user);
+  res.json({
+    event,
+    plannerUsage,
+    eventPlanDefinition: getEffectivePlanDefinition(req.user, event),
+    message: event.plannerCovered
+      ? `«${event.title}» ahora está cubierto por tu suscripción ${plannerUsage?.planName || 'Planner'}.`
+      : `«${event.title}» ahora usa su plan independiente (${normalizePlan(event.plan).toUpperCase()}).`
   });
 });
 

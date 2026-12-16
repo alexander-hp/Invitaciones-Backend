@@ -194,32 +194,37 @@ exports.list = asyncHandler(async (req, res) => {
 });
 
 exports.create = asyncHandler(async (req, res) => {
-  if (isSubscriptionActive(req.user)) {
+  const rawBody = { ...req.validated.body };
+  const wantsPlannerSlot = rawBody.usePlannerSlot !== false;
+  delete rawBody.usePlannerSlot;
+
+  let plannerCovered = false;
+  let plannerAssignedAt;
+
+  if (isSubscriptionActive(req.user) && wantsPlannerSlot && (rawBody.mode || 'invitation') === 'invitation') {
     const subDef = getPlanDefinition(normalizePlan(req.user.subscriptionPlan || req.user.plan));
     const lim = subDef?.plannerLimits;
     if (lim) {
       const now = new Date();
       const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
-      const [activeCount, monthCount] = await Promise.all([
-        Event.countDocuments({ owner: req.user._id, status: { $ne: 'archived' }, date: { $gte: new Date(now.getFullYear(), now.getMonth(), now.getDate()) } }),
-        Event.countDocuments({ owner: req.user._id, createdAt: { $gte: monthStart } })
+      const [activePlannerCount, monthPlannerCount] = await Promise.all([
+        Event.countDocuments({ owner: req.user._id, plannerCovered: true, status: { $ne: 'archived' } }),
+        Event.countDocuments({ owner: req.user._id, plannerCovered: true, plannerAssignedAt: { $gte: monthStart } })
       ]);
-      if (activeCount >= lim.activeEvents) {
-        const error = new Error(`Alcanzaste el límite de ${lim.activeEvents} eventos activos simultáneos de tu suscripción ${subDef.name}.`);
-        error.statusCode = 402;
-        error.code = 'PLAN_UPGRADE_REQUIRED';
-        throw error;
-      }
-      if (monthCount >= lim.newEventsPerMonth) {
-        const error = new Error(`Alcanzaste el límite de ${lim.newEventsPerMonth} eventos nuevos este mes de tu suscripción ${subDef.name}.`);
-        error.statusCode = 402;
-        error.code = 'PLAN_UPGRADE_REQUIRED';
-        throw error;
+      if (activePlannerCount < lim.activeEvents && monthPlannerCount < lim.newEventsPerMonth) {
+        plannerCovered = true;
+        plannerAssignedAt = now;
       }
     }
   }
-  const payload = await ensureExternalPortalPayload(req.validated.body);
-  const event = await Event.create({ ...payload, owner: req.user._id });
+
+  const payload = await ensureExternalPortalPayload(rawBody);
+  const event = await Event.create({
+    ...payload,
+    owner: req.user._id,
+    plannerCovered,
+    ...(plannerAssignedAt ? { plannerAssignedAt } : {})
+  });
   res.status(201).json({ event });
 });
 
