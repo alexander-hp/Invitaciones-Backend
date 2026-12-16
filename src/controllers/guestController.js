@@ -887,24 +887,25 @@ exports.downloadGuestPassImage = asyncHandler(async (req, res) => {
     error.statusCode = 404;
     throw error;
   }
-  const { event } = await requireGuestEventAccess(guest.event, req.user);
+  const { event, ownerPlanUser } = await requireGuestEventAccess(guest.event, req.user);
 
   const EventModel = require('../models/Event');
   const fullEvent = await EventModel.findById(guest.event).populate('venue');
   const invitation = await primaryInvitationForEvent(event._id, event.owner);
 
-  const passData = passImageService.generatePassDataForGuest({ guest, event: fullEvent, invitation });
+  const passData = passImageService.generatePassDataForGuest({ guest, event: fullEvent, invitation, ownerPlanUser });
   const buffer = await passImageService.generatePassImageBuffer(passData);
 
   const safeName = guest.name.replace(/[^a-zA-Z0-9_\-\s]/g, '').trim().replace(/\s+/g, '_') || 'Invitado';
+  const filePrefix = passData.passVariant === 'standard' ? 'Pase_' : 'Pase_VIP_';
   res.setHeader('Content-Type', 'image/png');
-  res.setHeader('Content-Disposition', 'attachment; filename="Pase_VIP_' + safeName + '.png"');
+  res.setHeader('Content-Disposition', 'attachment; filename="' + filePrefix + safeName + '.png"');
   res.send(buffer);
 });
 
 exports.downloadAllPassesZip = asyncHandler(async (req, res) => {
   const { eventId } = req.params;
-  const { event } = await requireGuestEventAccess(eventId, req.user);
+  const { event, ownerPlanUser } = await requireGuestEventAccess(eventId, req.user);
 
   const guests = await Guest.find({ owner: event.owner, event: eventId });
   if (!guests.length) {
@@ -920,9 +921,10 @@ exports.downloadAllPassesZip = asyncHandler(async (req, res) => {
   const JSZip = require('jszip');
 
   const items = guests.map((guest) => {
-    const passData = passImageService.generatePassDataForGuest({ guest, event: fullEvent, invitation });
+    const passData = passImageService.generatePassDataForGuest({ guest, event: fullEvent, invitation, ownerPlanUser });
+    const filePrefix = passData.passVariant === 'standard' ? 'Pase_' : 'Pase_VIP_';
     return {
-      filename: 'Pase_VIP_' + (guest.name.replace(/[^a-zA-Z0-9_\-\s]/g, '').trim().replace(/\s+/g, '_') || 'Invitado') + '.png',
+      filename: filePrefix + (guest.name.replace(/[^a-zA-Z0-9_\-\s]/g, '').trim().replace(/\s+/g, '_') || 'Invitado') + '.png',
       data: passData
     };
   });

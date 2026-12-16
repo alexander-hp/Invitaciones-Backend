@@ -2,6 +2,7 @@ const fs = require('fs');
 const url = require('url');
 const path = require('path');
 const QRCode = require('qrcode');
+const { getEffectivePlanLimits } = require('../config/plans');
 
 let lucideDir = null;
 try {
@@ -165,9 +166,19 @@ async function ensureLocalQrCode(data) {
 /**
  * Resolves models data into a structured payload for the guest pass.
  */
-function generatePassDataForGuest({ guest, event, invitation }) {
+function generatePassDataForGuest({ guest, event, invitation, ownerPlanUser }) {
   const styles = invitation?.content || {};
   const palette = styles.palette || {};
+
+  // Determina si el evento tiene acceso a Pase VIP (Essential+ o Planner) o usa el Pase Estándar (Free)
+  let isVipPass = false;
+  if (ownerPlanUser && event) {
+    const limits = getEffectivePlanLimits(ownerPlanUser, event);
+    isVipPass = Boolean(limits?.vip_passes || limits?.qr_checkin);
+  } else if (event) {
+    isVipPass = Boolean(event.plannerCovered || (event.plan && event.plan !== 'free'));
+  }
+  const passVariant = isVipPass ? 'vip' : 'standard';
 
   // Formatter Date
   let eventDateFormatted = '';
@@ -205,19 +216,20 @@ function generatePassDataForGuest({ guest, event, invitation }) {
   const passType = invitation?.passType || styles.passType || (invitation?.useCustomPass || styles.useCustomPass ? 'custom' : 'generic');
 
   return {
+    passVariant,
     guestId: guest._id,
     guestName: guest.name || 'Invitado',
-    tableName,
-    seatLabel: guest.seatLabel || '',
+    tableName: isVipPass ? tableName : '',
+    seatLabel: isVipPass ? (guest.seatLabel || '') : '',
     allowedCompanions: totalPasses,
-    checkInCode,
-    qrCodeUrl,
+    checkInCode: isVipPass ? checkInCode : '',
+    qrCodeUrl: isVipPass ? qrCodeUrl : '',
     headline: event?.title || styles.headline || 'Nuestro Evento',
     subheadline,
     eventDateFormatted,
     locationAddress,
     eventTime,
-    dressCode: event?.dressCode || styles.dressCode || '',
+    dressCode: isVipPass ? (event?.dressCode || styles.dressCode || '') : '',
     brandLogoUrl: styles.passLogoUrl || styles.brandLogoUrl || '',
     coverImageUrl: styles.coverImageUrl || '',
     primaryColor: palette.primary || '#0b1426',
@@ -331,6 +343,65 @@ function generateCustomPassCardInnerHtml(data) {
 }
 
 function generatePassCardInnerHtml(data) {
+  if (data.passVariant === 'standard') {
+    const primary = data.primaryColor || '#0b1426';
+    const accent = data.accentColor || '#c9a87c';
+    const totalPeople = Number(data.allowedCompanions || 1);
+    return `
+      <div class="pass-container">
+        <div class="pass-header" style="${data.coverImageUrl ? `background-image: url('${data.coverImageUrl}')` : `background: linear-gradient(135deg, ${primary} 0%, #1a2744 100%)`}">
+          <div class="pass-header-overlay"></div>
+          <div class="pass-header-content">
+            <span class="pass-badge">
+              PASE DE INVITADO
+            </span>
+            ${data.subheadline ? `<div class="pass-subheadline">${data.subheadline}</div>` : ''}
+            <h1 class="pass-headline">${data.headline}</h1>
+          </div>
+        </div>
+
+        <div class="pass-body">
+          ${data.eventDateFormatted ? `
+            <div class="pass-date-bar">
+              <svg viewBox="0 0 24 24"><path d="M19 3H18V1H16V3H8V1H6V3H5C3.89 3 3 3.9 3 5V19C3 20.1 3.89 21 5 21H19C20.1 21 21 20.1 21 19V5C21 3.9 20.1 3 19 3ZM19 19H5V8H19V19Z"/></svg>
+              <span>${data.eventDateFormatted}</span>
+            </div>
+          ` : ''}
+
+          <div style="text-align:center; padding: 14px 8px 6px;">
+            <div style="font-size:0.72rem; font-weight:700; letter-spacing:2px; text-transform:uppercase; color:#8c7e72; margin-bottom:6px;">
+              INVITADO
+            </div>
+            <div class="pass-guest-name" style="font-size:1.9rem; margin-bottom:14px;">${data.guestName}</div>
+
+            <div style="display:inline-flex; align-items:center; gap:8px; padding:7px 16px; border-radius:999px; background:#fbf8f3; border:1px solid rgba(201, 168, 124, 0.3); font-size:0.86rem; color:#334155; margin-bottom:14px;">
+              <svg viewBox="0 0 24 24" style="width:16px; height:16px; fill:${accent};"><path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z"/></svg>
+              <span>Válido para <strong>${totalPeople}</strong> ${totalPeople === 1 ? 'persona' : 'personas'}</span>
+            </div>
+
+            ${data.locationAddress ? `
+              <div class="pass-info-item" style="justify-content:center; border-bottom:none; padding-top:8px;">
+                <svg viewBox="0 0 24 24"><path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5c-1.38 0-2.5-1.12-2.5-2.5s1.12-2.5 2.5-2.5 2.5 1.12 2.5 2.5-1.12 2.5-2.5 2.5z"/></svg>
+                <span style="flex:0 1 auto; text-align:left;"><strong>${data.locationAddress}</strong></span>
+              </div>
+            ` : ''}
+          </div>
+
+          <div class="pass-divider">
+            <div class="pass-divider-circle-left"></div>
+            <div class="pass-divider-line"></div>
+            <span class="pass-divider-icon">✦</span>
+            <div class="pass-divider-line"></div>
+            <div class="pass-divider-circle-right"></div>
+          </div>
+
+          <div class="pass-footer">
+            Pase personal de invitación · Te esperamos en el evento.
+          </div>
+        </div>
+      </div>
+    `;
+  }
   if (data.passType === 'custom' && data.passDesign && Array.isArray(data.passDesign.sections) && data.passDesign.sections.length > 0) {
     return generateCustomPassCardInnerHtml(data);
   }
