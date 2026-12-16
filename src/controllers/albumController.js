@@ -58,7 +58,7 @@ exports.uploadPublic = asyncHandler(async (req, res) => {
     throw error;
   }
   const owner = await User.findById(invitation.owner).select('plan subscriptionPlan subscriptionStatus subscriptionCurrentPeriodEnd');
-  const event = await Event.findById(invitation.event).select('_id plan planExpiresAt addons');
+  const event = await Event.findById(invitation.event).select('_id plan planExpiresAt plannerCovered addons');
   const limits = getEffectivePlanLimits(owner, event);
   const currentPhotos = await AlbumAsset.countDocuments({ event: invitation.event, status: { $ne: 'rejected' } });
   if (limits.album_photos && currentPhotos >= limits.album_photos) {
@@ -199,8 +199,7 @@ exports.uploadPublicEvent = asyncHandler(async (req, res) => {
 });
 
 exports.list = asyncHandler(async (req, res) => {
-  const { event, ownerPlanUser } = await requireEventAccess({ eventId: req.params.eventId, user: req.user, permission: 'review_album', select: '_id plan planExpiresAt title externalContent' });
-  assertEffectivePlanFeature(ownerPlanUser, event, 'collective_album', 'El álbum colectivo está disponible desde el plan Essential');
+  const { event } = await requireEventAccess({ eventId: req.params.eventId, user: req.user, permission: 'review_album', select: '_id plan planExpiresAt title externalContent' });
   const assets = await AlbumAsset.find({ owner: event.owner, event: event._id }).sort('-createdAt');
   res.json({ assets });
 });
@@ -244,8 +243,7 @@ exports.publicEventApproved = asyncHandler(async (req, res) => {
 });
 
 exports.update = asyncHandler(async (req, res) => {
-  const { event, ownerPlanUser } = await requireEventAccess({ eventId: req.params.eventId, user: req.user, permission: 'review_album', select: '_id plan planExpiresAt externalContent' });
-  assertEffectivePlanFeature(ownerPlanUser, event, 'collective_album', 'El álbum colectivo está disponible desde el plan Essential');
+  const { event } = await requireEventAccess({ eventId: req.params.eventId, user: req.user, permission: 'review_album', select: '_id plan planExpiresAt externalContent' });
   
   const updateData = {};
   if (req.validated.body.status) {
