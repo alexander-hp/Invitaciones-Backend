@@ -151,7 +151,34 @@ async function activateExtraPayment(payment, stripeEventId) {
     { paymentStatus: 'paid' }
   ).catch(() => {});
 
-  if (payment.event) {
+  if (!payment.event && (extra.key === 'product_album_basic' || extra.key === 'product_album_large')) {
+    const created = await Event.create({
+      owner: payment.owner,
+      mode: 'standalone_album',
+      type: 'otro',
+      title: extra.key === 'product_album_large' ? 'Álbum Independiente (2,000 fotos)' : 'Álbum Independiente',
+      date: activatedAt,
+      plan: 'free',
+      planActivatedAt: activatedAt,
+      planExpiresAt: planExpiresAt(activatedAt, 'essential'),
+      guestPortalSettings: {
+        albumEnabled: true,
+        songsEnabled: false,
+        dedicationsEnabled: false,
+        passEnabled: false
+      },
+      addons: [
+        {
+          packageKey: extra.key,
+          quantity: 1,
+          paymentId: payment._id,
+          activatedAt
+        }
+      ]
+    });
+    payment.event = created._id;
+    await payment.save();
+  } else if (payment.event) {
     const ev = await Event.findOne({ _id: payment.event, owner: payment.owner });
     if (ev) {
       ev.addons = Array.isArray(ev.addons) ? ev.addons : [];
@@ -186,7 +213,8 @@ async function activateOneTimePayment(payment, stripeEventId) {
     return;
   }
   const plan = getPlanDefinition(payment.package);
-  if (plan.scope !== 'event' || !payment.event) return;
+  const isStandaloneDashboard = plan.key === 'external_dashboard_12m';
+  if (plan.scope !== 'event' || (!payment.event && !isStandaloneDashboard)) return;
 
   const activatedAt = new Date();
   const expiresAt = planExpiresAt(activatedAt, plan.key);
@@ -194,17 +222,33 @@ async function activateOneTimePayment(payment, stripeEventId) {
   payment.paidAt = activatedAt;
   payment.expiresAt = expiresAt;
   payment.stripeEventId = stripeEventId;
-  await payment.save();
 
-  await Event.findOneAndUpdate(
-    { _id: payment.event, owner: payment.owner },
-    {
+  if (!payment.event && isStandaloneDashboard) {
+    const created = await Event.create({
+      owner: payment.owner,
+      mode: 'external_dashboard',
+      type: 'otro',
+      title: 'Dashboard Externo',
+      date: activatedAt,
       plan: plan.key,
       planActivatedAt: activatedAt,
       planExpiresAt: expiresAt,
-      ...(plan.key === 'external_dashboard_12m' ? { mode: 'external_dashboard' } : {})
-    }
-  );
+      externalPortalEnabled: true
+    });
+    payment.event = created._id;
+    await payment.save();
+  } else {
+    await payment.save();
+    await Event.findOneAndUpdate(
+      { _id: payment.event, owner: payment.owner },
+      {
+        plan: plan.key,
+        planActivatedAt: activatedAt,
+        planExpiresAt: expiresAt,
+        ...(isStandaloneDashboard ? { mode: 'external_dashboard', externalPortalEnabled: true } : {})
+      }
+    );
+  }
 
   // Update any published community template usage record with the paid amount so 5% reward is accurate
   try {
@@ -302,8 +346,9 @@ exports.createCheckout = asyncHandler(async (req, res) => {
     throw error;
   }
 
-  const event = await eventForCheckout({ payload, owner: req.user._id });
-  const requiresEvent = selected.isExtra ? Boolean(selected.requiresEvent) : selected.scope === 'event';
+  const isStandaloneProduct = ['external_dashboard_12m', 'product_album_basic', 'product_album_large'].includes(selected.key);
+  const event = isStandaloneProduct ? null : await eventForCheckout({ payload, owner: req.user._id });
+  const requiresEvent = isStandaloneProduct ? false : (selected.isExtra ? Boolean(selected.requiresEvent) : selected.scope === 'event');
   if (requiresEvent && !event) {
     const error = new Error('Selecciona el evento que se desbloqueara con este pago');
     error.statusCode = 400;
@@ -469,11 +514,19 @@ exports.confirmSession = asyncHandler(async (req, res) => {
   }
 
   const latest = confirmedPayments[0];
+  let confirmMessage = `Pago confirmado en Stripe. «${latest.package}» activado correctamente.`;
+  if (latest.package === 'external_dashboard_12m') {
+    confirmMessage = 'Pago confirmado. Se creó tu nuevo Dashboard Externo independiente listo para configurar.';
+  } else if (latest.package === 'product_album_basic' || latest.package === 'product_album_large') {
+    confirmMessage = 'Pago confirmado. Se creó tu nuevo Álbum Independiente con código QR listo para recibir fotos.';
+  }
   res.json({
     confirmed: true,
     count: confirmedPayments.length,
     payment: latest,
-    message: `Pago confirmado en Stripe. «${latest.package}» activado correctamente.`
+    package: latest.package,
+    createdEventId: latest.event ? String(latest.event) : undefined,
+    message: confirmMessage
   });
 });
 
