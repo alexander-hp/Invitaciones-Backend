@@ -31,6 +31,8 @@ async function getActiveToken(token) {
     error.statusCode = 404;
     throw error;
   }
+  const event = await Event.findById(access.event);
+  await require('../utils/publicEventValidity').assertPublicEventAvailable(event);
   return access;
 }
 

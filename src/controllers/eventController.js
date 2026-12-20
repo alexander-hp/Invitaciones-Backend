@@ -96,7 +96,7 @@ function normalizeExternalPortalSettings(settings = {}) {
 }
 
 async function ensureExternalPortalPayload(payload, currentEvent) {
-  if (payload.mode !== 'external_dashboard' && currentEvent?.mode !== 'external_dashboard') return payload;
+  if (!['external_dashboard', 'standalone_album'].includes(payload.mode || currentEvent?.mode)) return payload;
   const next = { ...payload };
   if (!next.externalPortalSlug && !currentEvent?.externalPortalSlug) {
     next.externalPortalSlug = await buildUniquePortalSlug(next.title || currentEvent?.title, currentEvent?._id);
@@ -321,7 +321,7 @@ exports.listAccessLinks = asyncHandler(async (req, res) => {
 });
 
 exports.createAccessLink = asyncHandler(async (req, res) => {
-  const event = await Event.findOne({ _id: req.params.eventId, owner: req.user._id }).select('_id plan planExpiresAt');
+  const event = await Event.findOne({ _id: req.params.eventId, owner: req.user._id });
   if (!event) {
     const error = new Error('Evento no encontrado');
     error.statusCode = 404;
@@ -352,8 +352,12 @@ exports.createAccessLink = asyncHandler(async (req, res) => {
   if (requestedRole === 'check_in') {
     assertEffectivePlanFeature(req.user, event, 'qr_checkin', 'El Check-in con QR está disponible desde el plan Essential');
   }
-  if (requestedRole === 'guest_portal') {
+  if (requestedRole === 'guest_portal' && event.mode !== 'standalone_album') {
     assertEffectivePlanFeature(req.user, event, 'external_portal', 'El Portal externo está disponible desde el plan Essential');
+  }
+  if (['photographer', 'album_review', 'album_view'].includes(requestedRole) ||
+      (requestedRole === 'guest_portal' && event.mode === 'standalone_album')) {
+    assertEffectivePlanFeature(req.user, event, 'collective_album', 'El album requiere un plan compatible');
   }
   const activeCount = await EventAccessToken.countDocuments({
     owner: req.user._id,
@@ -433,7 +437,7 @@ exports.listMembers = asyncHandler(async (req, res) => {
 });
 
 exports.createMember = asyncHandler(async (req, res) => {
-  const event = await Event.findOne({ _id: req.params.eventId, owner: req.user._id }).select('_id owner title date plan planExpiresAt plannerCovered addons');
+  const event = await Event.findOne({ _id: req.params.eventId, owner: req.user._id });
   if (!event) {
     const error = new Error('Evento no encontrado');
     error.statusCode = 404;

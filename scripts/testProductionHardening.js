@@ -10,12 +10,24 @@ process.env.APPLE_CLIENT_ID = 'hardening.test';
 process.env.ALLOW_DEV_PLAN_SWITCH = 'false';
 process.env.ALLOW_UNVERIFIED_SOCIAL_LOGIN = 'false';
 const env = require('../src/config/env');
-const { getCheckoutItemDefinition } = require('../src/config/plans');
+const { getCheckoutItemDefinition, getEffectivePlanLimits, planExpiresAt } = require('../src/config/plans');
 const Event = require('../src/models/Event');
 const Guest = require('../src/models/Guest');
 const User = require('../src/models/User');
 const Payment = require('../src/models/Payment');
 const EventMember = require('../src/models/EventMember');
+const Invitation = require('../src/models/Invitation');
+const AlbumAsset = require('../src/models/AlbumAsset');
+const EventAccessToken = require('../src/models/EventAccessToken');
+const { S3Client, PutObjectCommand, DeleteObjectCommand } = require('@aws-sdk/client-s3');
+// Never write to the actual S3 bucket during regression tests.
+env.s3Bucket = 'hardening-test-bucket';
+let storedFiles = 0;
+S3Client.prototype.send = async function(command) {
+  if (command instanceof PutObjectCommand) storedFiles++;
+  if (command instanceof DeleteObjectCommand) storedFiles--;
+  return {};
+};
 const sessions = new Map();
 const subscriptions = new Map();
 let checkoutPayload;
@@ -156,10 +168,76 @@ async function main() {
   plannerSession.payment_status = 'paid';
   assert.equal((await request('/api/payments/confirm-session', 'POST', { sessionId: plannerSession.id }, auth)).confirmed, true);
   assert.equal((await User.findById(owner.id)).subscriptionStatus, 'active');
+  sub.cancel_at_period_end = true;
+  await request('/webhook', 'POST', { type: 'customer.subscription.updated', data: { object: sub } }, null, 200, { 'stripe-signature': 'test-valid' });
+  const scheduled = await request('/api/payments/status', 'GET', null, auth);
+  assert.equal(scheduled.subscriptionCancelAtPeriodEnd, true);
+  assert.equal(scheduled.subscriptionActive, true);
+  await request('/api/payments/checkout', 'POST', { package: 'planner_pro_monthly' }, auth, 409);
   sub.status = 'past_due';
   await request('/webhook', 'POST', { type: 'customer.subscription.updated', data: { object: sub } }, null, 200, { 'stripe-signature': 'test-valid' });
   assert.equal((await User.findById(owner.id)).subscriptionStatus, 'past_due');
   console.log('Planner subscription waits for payment and follows Stripe status: OK');
+
+  const expired = await Event.create({ owner: owner.id, title: 'Expired', date: new Date(), type: 'otro',
+    mode: 'invitation', plan: 'signature', planExpiresAt: new Date('2020-01-01'),
+    addons: [{ packageKey: 'addon_white_label' }] });
+  const invitation = await Invitation.create({ owner: owner.id, event: expired.id, slug: 'expired-test', status: 'published',
+    content: { headline: 'Test', privateAlbumEnabled: true } });
+  assert.equal(getEffectivePlanLimits(owner, expired).whiteLabel, false);
+  await request('/api/invitations/public/expired-test', 'GET', null, null, 410);
+  await request('/api/rsvps/public/expired-test', 'POST', { name: 'Guest', response: 'confirmed' }, null, 410);
+  await request('/api/invitations/preview/expired-test', 'GET', null, auth);
+  const renewal = await request('/api/payments/checkout', 'POST', { package: 'product_renewal', event: expired.id }, auth);
+  sessions.get(renewal.sessionId).payment_status = 'paid';
+  assert.equal((await request('/api/payments/confirm-session', 'POST', { sessionId: renewal.sessionId }, auth)).confirmed, true);
+  await request('/api/invitations/public/expired-test', 'GET');
+  assert.equal((await Invitation.findById(invitation.id)).status, 'published');
+  assert.equal(planExpiresAt(new Date('2027-08-31T12:00:00Z'), 'essential').toISOString(), '2028-02-29T12:00:00.000Z');
+  await Event.updateOne({ _id: event.id }, { planExpiresAt: new Date('2020-01-01') });
+  await request('/api/external/hardening/config', 'GET', null, null, 410);
+  await request('/api/external/hardening/my-status', 'GET', null, linked.guestSessionToken, 410);
+  console.log('Expired portals, private preview, renewal and calendar rollover: OK');
+
+  const album = await Event.create({ owner: owner.id, title: 'Album draft', date: new Date(), type: 'otro',
+    mode: 'standalone_album', externalPortalSlug: 'album-draft' });
+  await request('/api/events/public/album-draft/album', 'GET', null, null, 410);
+  const albumCheckout = await request('/api/payments/checkout', 'POST', { package: 'product_album_basic', event: album.id }, auth);
+  sessions.get(albumCheckout.sessionId).payment_status = 'paid';
+  const activated = await request('/api/payments/confirm-session', 'POST', { sessionId: albumCheckout.sessionId }, auth);
+  assert.equal(activated.createdEventId, album.id);
+  await request('/api/events/public/album-draft/album', 'GET');
+  const accessLink = await EventAccessToken.create({ owner: owner.id, event: album.id, token: 'test-photo-link',
+    role: 'photographer', expiresAt: new Date(Date.now() + 86400000) });
+  const uploadPhoto = async (url, expected) => {
+    const form = new FormData();
+    form.append('file', new Blob([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])], { type: 'image/png' }), 'test.png');
+    const response = await fetch(base + url, { method: 'POST', body: form });
+    const data = await response.json();
+    assert.equal(response.status, expected, JSON.stringify(data));
+    return data;
+  };
+  const photo = await uploadPhoto('/api/events/public/album-draft/album', 201);
+  assert.equal(storedFiles, 1);
+  await AlbumAsset.updateOne({ _id: photo.asset.id }, { status: 'rejected', size: 512 * 1024 * 1024 });
+  await uploadPhoto('/api/event-access/' + accessLink.token + '/album', 402);
+  assert.equal(storedFiles, 1);
+  await request('/api/events/' + album.id + '/album/' + photo.asset.id, 'DELETE', null, auth);
+  assert.equal(storedFiles, 0);
+  await uploadPhoto('/api/event-access/' + accessLink.token + '/album', 201);
+  assert.equal((await AlbumAsset.findOne({ event: album.id })).size, 8);
+  const rows = Array.from({ length: 249 }, (_, i) => ({ owner: owner.id, event: album.id, key: 'fixture-' + i,
+    url: 'https://example.com/test.png', size: 1, status: 'rejected' }));
+  await AlbumAsset.insertMany(rows);
+  await uploadPhoto('/api/events/public/album-draft/album', 402);
+  await uploadPhoto('/api/event-access/' + accessLink.token + '/album', 402);
+  await Event.updateOne({ _id: album.id }, { albumUploadLockToken: 'other-worker', albumUploadLockUntil: new Date(Date.now() + 60000) });
+  await uploadPhoto('/api/events/public/album-draft/album', 409);
+  await Event.updateOne({ _id: album.id }, { $unset: { albumUploadLockToken: '', albumUploadLockUntil: '' } });
+  await Event.updateOne({ _id: album.id }, { planExpiresAt: new Date('2020-01-01') });
+  await uploadPhoto('/api/events/public/album-draft/album', 410);
+  await uploadPhoto('/api/event-access/' + accessLink.token + '/album', 410);
+  console.log('Album activation, physical file quota, deletion, photographer and expiration: OK');
 }
 
 main().catch((error) => { console.error(error); process.exitCode = 1; }).finally(async () => {

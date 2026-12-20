@@ -514,12 +514,13 @@ exports.publish = asyncHandler(async (req, res) => {
     error.statusCode = 404;
     throw error;
   }
-  const event = await Event.findOne({ _id: invitation.event, owner: req.user._id }).select('_id owner title type date time plan status createdAt');
+  const event = await Event.findOne({ _id: invitation.event, owner: req.user._id }).select('_id owner title type date time plan mode status createdAt planActivatedAt planExpiresAt plannerCovered addons');
   if (!event) {
     const error = new Error('Evento no encontrado');
     error.statusCode = 404;
     throw error;
   }
+  await require('../utils/publicEventValidity').assertPublicEventAvailable(event, req.user);
   assertInvitationRsvpDeadline(event, invitation.rsvpSettings?.deadline);
   if (req.validated?.body?.source === 'visual') {
     const draft = invitation.content?.visualDesignDraft;

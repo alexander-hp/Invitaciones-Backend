@@ -924,7 +924,7 @@ exports.downloadAllPassesZip = asyncHandler(async (req, res) => {
     const passData = passImageService.generatePassDataForGuest({ guest, event: fullEvent, invitation, ownerPlanUser });
     const filePrefix = passData.passVariant === 'standard' ? 'Pase_' : 'Pase_VIP_';
     return {
-      filename: filePrefix + (guest.name.replace(/[^a-zA-Z0-9_\-\s]/g, '').trim().replace(/\s+/g, '_') || 'Invitado') + '.png',
+      filename: filePrefix + (guest.name.replace(/[^a-zA-Z0-9_\-\s]/g, '').trim().replace(/\s+/g, '_') || 'Invitado') + '-' + guest._id + '.png',
       data: passData
     };
   });

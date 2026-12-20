@@ -17,6 +17,10 @@ const {
   getEffectivePlanDefinition,
   isSubscriptionActive,
   isEventPlanActive,
+  eventValidityEnd,
+  eventPublicAvailability,
+  hasActiveAlbumProduct,
+  effectivePlanKey,
   planExpiresAt
 } = require('../config/plans');
 const asyncHandler = require('../utils/asyncHandler');
@@ -124,7 +128,7 @@ async function eventForCheckout({ payload, owner }) {
   }
 
   if (!eventId) return null;
-  const event = await Event.findOne({ _id: eventId, owner }).select('_id title mode plan planActivatedAt planExpiresAt plannerCovered addons');
+  const event = await Event.findOne({ _id: eventId, owner });
   if (!event) {
     const error = new Error('Evento no encontrado');
     error.statusCode = 404;
@@ -167,6 +171,7 @@ async function activateExtraPayment(payment) {
     } }, { upsert: true, new: true, setDefaultsOnInsert: true });
     payment.event = created._id;
   } else if (payment.event && extra.scope === 'event') {
+    const isAlbum = ['product_album_basic', 'product_album_large'].includes(extra.key);
     // Atomic per-payment marker prevents duplicate extras and extensions on webhook retries.
     const filter = { _id: payment.event, owner: payment.owner, appliedPaymentIds: { $ne: payment._id } };
     await Event.updateOne(filter, [{ $set: {
@@ -174,6 +179,11 @@ async function activateExtraPayment(payment) {
       addons: { $concatArrays: [{ $ifNull: ['$addons', []] }, [{
         packageKey: extra.key, quantity: 1, paymentId: payment._id, activatedAt
       }]] },
+      ...(isAlbum ? {
+        planActivatedAt: activatedAt,
+        planExpiresAt: { $max: [{ $ifNull: ['$planExpiresAt', activatedAt] }, planExpiresAt(activatedAt, 'essential')] },
+        guestPortalSettings: { albumEnabled: true, songsEnabled: false, dedicationsEnabled: false, passEnabled: false }
+      } : {}),
       ...(extra.extensionMonths ? { planExpiresAt: { $dateAdd: {
         startDate: { $max: [{ $ifNull: ['$planExpiresAt', activatedAt] }, activatedAt] },
         unit: 'month', amount: extra.extensionMonths
@@ -219,8 +229,8 @@ async function activateOneTimePayment(payment) {
       {
         $set: { plan: plan.key,
         planActivatedAt: activatedAt,
-        planExpiresAt: expiresAt,
         ...(isStandaloneDashboard ? { mode: 'external_dashboard', externalPortalEnabled: true } : {}) },
+        $max: { planExpiresAt: expiresAt },
         $addToSet: { appliedPaymentIds: payment._id }
       }
     );
@@ -246,13 +256,14 @@ async function activateOneTimePayment(payment) {
   }
 }
 
-async function applySubscriptionToUser({ userId, planKey, status, customerId, subscriptionId, currentPeriodEnd }) {
+async function applySubscriptionToUser({ userId, planKey, status, customerId, subscriptionId, currentPeriodEnd, cancelAtPeriodEnd }) {
   await User.findByIdAndUpdate(userId, {
     subscriptionPlan: planKey,
     subscriptionStatus: status || 'inactive',
     stripeCustomerId: customerId,
     stripeSubscriptionId: subscriptionId,
-    subscriptionCurrentPeriodEnd: currentPeriodEnd ? new Date(currentPeriodEnd * 1000) : null
+    subscriptionCurrentPeriodEnd: currentPeriodEnd ? new Date(currentPeriodEnd * 1000) : null,
+    subscriptionCancelAtPeriodEnd: Boolean(cancelAtPeriodEnd)
   });
 }
 
@@ -269,9 +280,21 @@ async function applySubscriptionObject(subscription) {
   await User.updateOne({ _id: userId, stripeSubscriptionId: subscription.id }, {
     subscriptionPlan: planKey,
     subscriptionStatus: subscription.status || 'inactive',
-    ...(periodEnd ? { subscriptionCurrentPeriodEnd: new Date(periodEnd * 1000) } : {})
+    ...(periodEnd ? { subscriptionCurrentPeriodEnd: new Date(periodEnd * 1000) } : {}),
+    subscriptionCancelAtPeriodEnd: Boolean(subscription.cancel_at_period_end)
   });
 }
+
+exports.billingPortal = asyncHandler(async (req, res) => {
+  if (!stripe || !req.user.stripeCustomerId || !req.user.stripeSubscriptionId) {
+    return res.status(409).json({ message: 'No hay una suscripcion de Stripe vinculada a tu cuenta.' });
+  }
+  const session = await stripe.billingPortal.sessions.create({
+    customer: req.user.stripeCustomerId,
+    return_url: `${env.clientUrl}/new/plan`
+  });
+  res.json({ url: session.url });
+});
 
 async function fulfillCheckout(payment, session, stripeEventId) {
   const metadata = session.metadata || {};
@@ -300,7 +323,8 @@ async function fulfillCheckout(payment, session, stripeEventId) {
     if (!periodEnd || sub.metadata?.paymentId !== String(payment._id)) throw new Error('Suscripcion no verificable');
     await applySubscriptionToUser({
       userId: payment.owner, planKey: payment.package, status: sub.status,
-      customerId: session.customer, subscriptionId: sub.id, currentPeriodEnd: periodEnd
+      customerId: session.customer, subscriptionId: sub.id, currentPeriodEnd: periodEnd,
+      cancelAtPeriodEnd: sub.cancel_at_period_end
     });
   } else {
     await activateOneTimePayment(payment);
@@ -356,11 +380,12 @@ exports.status = asyncHandler(async (req, res) => {
     ownerPlanUser = access.ownerPlanUser;
   }
   const paymentOwner = event ? event.owner : req.user._id;
-  const payments = await Payment.find({ owner: paymentOwner }).sort('-createdAt').limit(10);
+  const payments = event && String(paymentOwner) !== String(req.user._id) ? []
+    : await Payment.find({ owner: paymentOwner, ...(event ? { event: event._id } : {}) }).sort('-createdAt').limit(10);
 
   const accountUser = event ? ownerPlanUser : req.user;
   const subscriptionActive = isSubscriptionActive(accountUser);
-  const accountPlan = subscriptionActive ? normalizePlan(accountUser.subscriptionPlan) : normalizePlan(accountUser.plan);
+  const accountPlan = effectivePlanKey(accountUser);
   const plannerUsage = subscriptionActive ? await getPlannerUsageForUser(accountUser) : null;
 
   res.json({
@@ -370,12 +395,15 @@ exports.status = asyncHandler(async (req, res) => {
     subscriptionStatus: accountUser.subscriptionStatus || 'inactive',
     subscriptionActive,
     subscriptionCurrentPeriodEnd: accountUser.subscriptionCurrentPeriodEnd,
+    subscriptionCancelAtPeriodEnd: Boolean(accountUser.subscriptionCancelAtPeriodEnd),
+    billingPortalAvailable: Boolean(stripe && !event && accountUser.stripeCustomerId && accountUser.stripeSubscriptionId),
     plannerUsage,
     eventPlan: event ? normalizePlan(event.plan) : undefined,
     eventPlanDefinition: event ? getEffectivePlanDefinition(ownerPlanUser, event) : undefined,
-    eventPlanActive: event ? isEventPlanActive(event) : undefined,
+    eventPlanActive: event ? isEventPlanActive(event) || hasActiveAlbumProduct(event) : undefined,
     eventPlanActivatedAt: event?.planActivatedAt,
-    eventPlanExpiresAt: event?.planExpiresAt,
+    eventPlanExpiresAt: event ? eventValidityEnd(event) : undefined,
+    eventPublicAvailability: event ? eventPublicAvailability(ownerPlanUser, event) : undefined,
     eventPlannerCovered: event ? Boolean(event.plannerCovered) : undefined,
     eventMode: event?.mode,
     payments,
@@ -448,7 +476,25 @@ exports.createCheckout = asyncHandler(async (req, res) => {
   }
 
   const isStandaloneProduct = ['external_dashboard_12m', 'product_album_basic', 'product_album_large'].includes(selected.key);
-  const event = isStandaloneProduct ? null : await eventForCheckout({ payload, owner: req.user._id });
+  const event = await eventForCheckout({ payload, owner: req.user._id });
+  if (isStandaloneProduct && event && event.mode !== (selected.key === 'external_dashboard_12m' ? 'external_dashboard' : 'standalone_album')) {
+    return res.status(400).json({ message: 'Selecciona un espacio compatible con este producto.' });
+  }
+  if (event && selected.extensionMonths && !isEventPlanActive(event) && event.plan === 'free' &&
+      !(event.mode === 'standalone_album' && event.addons?.some(addon => ['product_album_basic', 'product_album_large'].includes(addon.packageKey)))) {
+    return res.status(400).json({ message: 'Contrata primero un plan por evento o un album independiente.' });
+  }
+  if (event && !selected.isExtra && selected.scope === 'event' && event.mode === 'standalone_album') {
+    return res.status(400).json({ message: 'Para este espacio, contrata un producto de album independiente.' });
+  }
+  if (event && !selected.isExtra && selected.scope === 'event' && isEventPlanActive(event) &&
+      getPlanDefinition(event.plan).tierRank > selected.tierRank) {
+    return res.status(409).json({ message: 'No puedes sustituir un plan vigente por otro inferior.' });
+  }
+  if (selected.billingType === 'subscription' && req.user.stripeSubscriptionId &&
+      !['canceled', 'inactive', 'incomplete_expired'].includes(req.user.subscriptionStatus)) {
+    return res.status(409).json({ message: 'Ya tienes una suscripcion. Gestiona tu plan actual antes de contratar otro.' });
+  }
   const requiresEvent = isStandaloneProduct ? false : (selected.isExtra ? Boolean(selected.requiresEvent) : selected.scope === 'event');
   if (requiresEvent && !event) {
     const error = new Error('Selecciona el evento que se desbloqueara con este pago');
@@ -468,6 +514,23 @@ exports.createCheckout = asyncHandler(async (req, res) => {
 
   const resolvedPriceId = priceIdForPlan(selected);
   const checkoutMode = selected.billingType === 'subscription' ? 'subscription' : 'payment';
+  if (stripe && checkoutMode === 'subscription') {
+    const pending = await Payment.findOne({ owner: req.user._id, billingType: 'subscription', status: 'pending',
+      stripeSessionId: { $exists: true, $ne: '' } }).sort('-createdAt');
+    if (pending) {
+      const session = await stripe.checkout.sessions.retrieve(pending.stripeSessionId);
+      if (session.status === 'open' && session.url) {
+        if (pending.package === selected.key) return res.json({ checkoutUrl: session.url, sessionId: session.id, payment: pending });
+        await stripe.checkout.sessions.expire(session.id);
+        await Payment.updateOne({ _id: pending._id, status: 'pending' }, { status: 'failed' });
+      } else if (session.status === 'complete') {
+        await fulfillCheckout(pending, session, `session_${session.id}`);
+        return res.status(409).json({ message: 'Hay una suscripcion en proceso. Actualiza tu estado de pagos antes de continuar.' });
+      } else {
+        await Payment.updateOne({ _id: pending._id, status: 'pending' }, { status: 'failed' });
+      }
+    }
+  }
   if (stripe && resolvedPriceId) {
     const price = await stripe.prices.retrieve(resolvedPriceId);
     const interval = selected.billingCycle === 'yearly' ? 'year' : 'month';
@@ -717,7 +780,7 @@ exports.webhook = asyncHandler(async (req, res) => {
   console.log('Stripe event:', event.type);
 
   if (['checkout.session.completed', 'checkout.session.async_payment_succeeded'].includes(event.type)) {
-    const session = event.data.object;
+    const session = await stripe.checkout.sessions.retrieve(event.data.object.id);
     const payment = await Payment.findById(session.metadata?.paymentId) || await Payment.findOne({ stripeSessionId: session.id });
     if (payment && !await fulfillCheckout(payment, session, event.id) && session.payment_status === 'paid') {
       console.warn('Stripe paid session does not match expected payment:', { paymentId: payment._id, eventId: event.id });
@@ -732,16 +795,18 @@ exports.webhook = asyncHandler(async (req, res) => {
 
   if (event.type === 'invoice.paid') {
     const invoice = event.data.object;
-    if (invoice.subscription) {
-      const subscription = await stripe.subscriptions.retrieve(invoice.subscription);
+    const subscriptionId = invoice.subscription || invoice.parent?.subscription_details?.subscription;
+    if (subscriptionId) {
+      const subscription = await stripe.subscriptions.retrieve(subscriptionId);
       await applySubscriptionObject(subscription);
     }
   }
 
   if (event.type === 'invoice.payment_failed') {
     const invoice = event.data.object;
-    if (invoice.subscription) {
-      await applySubscriptionObject(await stripe.subscriptions.retrieve(invoice.subscription));
+    const subscriptionId = invoice.subscription || invoice.parent?.subscription_details?.subscription;
+    if (subscriptionId) {
+      await applySubscriptionObject(await stripe.subscriptions.retrieve(subscriptionId));
     }
   }
 
@@ -754,6 +819,7 @@ exports.webhook = asyncHandler(async (req, res) => {
     const user = await User.findOne({ stripeSubscriptionId: subscription.id });
     if (user) {
       user.subscriptionStatus = 'canceled';
+      user.subscriptionCancelAtPeriodEnd = false;
       user.subscriptionCurrentPeriodEnd = subscription.current_period_end ? new Date(subscription.current_period_end * 1000) : user.subscriptionCurrentPeriodEnd;
       await user.save();
     }

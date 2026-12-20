@@ -1,5 +1,5 @@
 const crypto = require('crypto');
-const { DeleteObjectCommand, PutObjectCommand, S3Client } = require('@aws-sdk/client-s3');
+const { createAlbumAsset, deleteAlbumAsset } = require('../services/albumStorage');
 const AlbumAsset = require('../models/AlbumAsset');
 const Dedication = require('../models/Dedication');
 const Event = require('../models/Event');
@@ -9,7 +9,6 @@ const EventTable = require('../models/EventTable');
 const Guest = require('../models/Guest');
 const Rsvp = require('../models/Rsvp');
 const SongRequest = require('../models/SongRequest');
-const env = require('../config/env');
 const asyncHandler = require('../utils/asyncHandler');
 const { initialModerationStatus, notifyReviewStatus } = require('../utils/moderation');
 const { deriveSongPriority, decorateSongRequest, orderSongRequests } = require('../utils/songQueue');
@@ -17,9 +16,6 @@ const { logEventActivity } = require('../services/eventLogService');
 const { signGuestSession, verifyGuestSessionForEvent } = require('../utils/guestSession');
 const { searchYouTubeVideo } = require('./songRequestController');
 
-const s3 = new S3Client({ region: env.awsRegion });
-const IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
-const MAX_IMAGE_SIZE = 8 * 1024 * 1024;
 
 const ROLE_PERMISSIONS = {
   check_in: ['check_in'],
@@ -37,39 +33,6 @@ function hasPermission(access, permission) {
   return ROLE_PERMISSIONS[access.role]?.includes(permission);
 }
 
-function buildPublicUrl(key) {
-  const baseUrl = env.mediaPublicBaseUrl;
-  if (baseUrl) return `${baseUrl.replace(/\/$/, '')}/${key}`;
-  return `https://${env.s3Bucket}.s3.${env.awsRegion}.amazonaws.com/${key}`;
-}
-
-async function uploadAlbumFile(file, ownerId, eventId) {
-  if (!env.s3Bucket) {
-    const error = new Error('AWS_S3_BUCKET no configurado');
-    error.statusCode = 501;
-    throw error;
-  }
-  if (!file) {
-    const error = new Error('Archivo requerido');
-    error.statusCode = 400;
-    throw error;
-  }
-  if (!IMAGE_TYPES.has(file.mimetype)) {
-    const error = new Error('Tipo de imagen no soportado');
-    error.statusCode = 400;
-    throw error;
-  }
-  if (file.size > MAX_IMAGE_SIZE) {
-    const error = new Error('La imagen excede 8MB');
-    error.statusCode = 400;
-    throw error;
-  }
-
-  const safeName = file.originalname.replace(/[^a-zA-Z0-9._-]/g, '-');
-  const key = `album/${ownerId}/${eventId}/photographer-${Date.now()}-${safeName}`;
-  await s3.send(new PutObjectCommand({ Bucket: env.s3Bucket, Key: key, ContentType: file.mimetype, Body: file.buffer }));
-  return { key, url: buildPublicUrl(key) };
-}
 
 async function getActiveAccess(token) {
   const access = await EventAccessToken.findOne({ token, revokedAt: { $exists: false }, expiresAt: { $gt: new Date() } });
@@ -78,6 +41,7 @@ async function getActiveAccess(token) {
     error.statusCode = 404;
     throw error;
   }
+  await require('../utils/publicEventValidity').assertPublicEventAvailable(await Event.findById(access.event));
   return access;
 }
 
@@ -312,16 +276,13 @@ exports.uploadAlbum = asyncHandler(async (req, res) => {
     throw error;
   }
 
-  const upload = await uploadAlbumFile(req.file, event.owner, event._id);
   const requestedStatus = req.validated.body.status;
   const status = requestedStatus === 'approved' && hasPermission(access, 'album_review') ? 'approved' : 'pending';
-  const asset = await AlbumAsset.create({
+  const asset = await createAlbumAsset(req.file, event._id, {
     owner: event.owner,
     event: event._id,
     uploaderName: req.validated.body.uploaderName || access.label || 'Fotografo',
     uploaderEmail: req.validated.body.uploaderEmail,
-    key: upload.key,
-    url: upload.url,
     status,
     reviewedAt: status === 'approved' ? new Date() : undefined
   });
@@ -824,7 +785,6 @@ exports.guestUploadAlbum = asyncHandler(async (req, res) => {
   const uploaderName = String(req.validated.body.uploaderName || guest?.name || 'Invitado').trim().slice(0, 120);
   const uploaderEmail = String(req.validated.body.uploaderEmail || guest?.email || '').toLowerCase().trim();
 
-  const upload = await uploadAlbumFile(req.file, event.owner, event._id);
   const modSettings = invitation?.content?.moderationSettings || event.externalContent?.moderationSettings || {};
   const status = initialModerationStatus({
     guest,
@@ -833,7 +793,7 @@ exports.guestUploadAlbum = asyncHandler(async (req, res) => {
     requireApproval: true
   });
 
-  const asset = await AlbumAsset.create({
+  const asset = await createAlbumAsset(req.file, event._id, {
     owner: event.owner,
     event: event._id,
     invitation: invitation?._id,
@@ -841,8 +801,6 @@ exports.guestUploadAlbum = asyncHandler(async (req, res) => {
     deviceToken: deviceToken || undefined,
     uploaderName: uploaderName || 'Invitado',
     uploaderEmail: uploaderEmail || undefined,
-    key: upload.key,
-    url: upload.url,
     status,
     reviewedAt: status === 'approved' ? new Date() : undefined
   });
@@ -892,14 +850,7 @@ exports.guestRemoveAlbum = asyncHandler(async (req, res) => {
     throw error;
   }
 
-  if (env.s3Bucket && asset.key) {
-    try {
-      await s3.send(new DeleteObjectCommand({ Bucket: env.s3Bucket, Key: asset.key }));
-    } catch (err) {
-      console.warn('Cleanup de foto pendiente falló:', err.message);
-    }
-  }
-  await AlbumAsset.deleteOne({ _id: asset._id });
+  await deleteAlbumAsset(asset);
   res.json({ message: 'Fotografía retirada' });
 });
 

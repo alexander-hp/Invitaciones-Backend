@@ -1,54 +1,16 @@
-const { DeleteObjectCommand, PutObjectCommand, S3Client } = require('@aws-sdk/client-s3');
+const { createAlbumAsset, deleteAlbumAsset, getAlbumUsage } = require('../services/albumStorage');
 const AlbumAsset = require('../models/AlbumAsset');
 const Event = require('../models/Event');
-const Guest = require('../models/Guest');
 const Invitation = require('../models/Invitation');
 const User = require('../models/User');
-const env = require('../config/env');
-const { assertEffectivePlanFeature, getEffectivePlanLimits } = require('../config/plans');
+const { assertEffectivePlanFeature } = require('../config/plans');
 const asyncHandler = require('../utils/asyncHandler');
 const { verifyGuestSession, verifyGuestSessionForEvent } = require('../utils/guestSession');
 const { initialModerationStatus, notifyReviewStatus } = require('../utils/moderation');
 const { requireEventAccess } = require('../utils/eventAccess');
 const { logEventActivity } = require('../services/eventLogService');
 
-const s3 = new S3Client({ region: env.awsRegion });
-const IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
-const MAX_IMAGE_SIZE = 8 * 1024 * 1024;
 
-function buildPublicUrl(key) {
-  const baseUrl = env.mediaPublicBaseUrl;
-  if (baseUrl) return `${baseUrl.replace(/\/$/, '')}/${key}`;
-  return `https://${env.s3Bucket}.s3.${env.awsRegion}.amazonaws.com/${key}`;
-}
-
-async function uploadAlbumFile(file, ownerId, eventId) {
-  if (!env.s3Bucket) {
-    const error = new Error('AWS_S3_BUCKET no configurado');
-    error.statusCode = 501;
-    throw error;
-  }
-  if (!file) {
-    const error = new Error('Archivo requerido');
-    error.statusCode = 400;
-    throw error;
-  }
-  if (!IMAGE_TYPES.has(file.mimetype)) {
-    const error = new Error('Tipo de imagen no soportado');
-    error.statusCode = 400;
-    throw error;
-  }
-  if (file.size > MAX_IMAGE_SIZE) {
-    const error = new Error('La imagen excede 8MB');
-    error.statusCode = 400;
-    throw error;
-  }
-
-  const safeName = file.originalname.replace(/[^a-zA-Z0-9._-]/g, '-');
-  const key = `album/${ownerId}/${eventId}/${Date.now()}-${safeName}`;
-  await s3.send(new PutObjectCommand({ Bucket: env.s3Bucket, Key: key, ContentType: file.mimetype, Body: file.buffer }));
-  return { key, url: buildPublicUrl(key) };
-}
 
 exports.uploadPublic = asyncHandler(async (req, res) => {
   const invitation = await Invitation.findOne({ slug: req.params.slug, status: 'published' }).select('owner event slug content');
@@ -57,36 +19,23 @@ exports.uploadPublic = asyncHandler(async (req, res) => {
     error.statusCode = 404;
     throw error;
   }
-  const owner = await User.findById(invitation.owner).select('plan subscriptionPlan subscriptionStatus subscriptionCurrentPeriodEnd');
-  const event = await Event.findById(invitation.event).select('_id plan planExpiresAt plannerCovered addons');
-  const limits = getEffectivePlanLimits(owner, event);
-  const currentPhotos = await AlbumAsset.countDocuments({ event: invitation.event, status: { $ne: 'rejected' } });
-  if (limits.album_photos && currentPhotos >= limits.album_photos) {
-    const error = new Error(`Este evento alcanzó el límite de ${limits.album_photos} fotografías del plan actual`);
-    error.statusCode = 402;
-    throw error;
-  }
 
   const guest = req.publicGuest || null;
   const email = req.body.email ? String(req.body.email).toLowerCase().trim() : '';
 
-  const upload = await uploadAlbumFile(req.file, invitation.owner, invitation.event);
   const status = initialModerationStatus({
     guest,
     settings: invitation.content?.moderationSettings || {},
     kind: 'album',
     requireApproval: true
   });
-  const asset = await AlbumAsset.create({
+  const asset = await createAlbumAsset(req.file, invitation.event, {
     owner: invitation.owner,
     event: invitation.event,
     invitation: invitation._id,
     guest: guest?._id,
     uploaderName: req.body.name || guest?.name,
     uploaderEmail: guest?.email || email,
-    key: upload.key,
-    url: upload.url,
-    size: req.file?.size,
     status,
     reviewedAt: status === 'approved' ? new Date() : undefined
   });
@@ -118,10 +67,7 @@ exports.removeOwnPendingInvitationAsset = asyncHandler(async (req, res) => {
   if (asset.status !== 'pending') {
     const error = new Error('Solo puedes retirar fotografias pendientes'); error.statusCode = 409; throw error;
   }
-  if (env.s3Bucket && asset.key) {
-    try { await s3.send(new DeleteObjectCommand({ Bucket: env.s3Bucket, Key: asset.key })); } catch (error) { console.warn('Pending album asset cleanup failed:', error.message); }
-  }
-  await AlbumAsset.deleteOne({ _id: asset._id });
+  await deleteAlbumAsset(asset);
   res.json({ message: 'Fotografia retirada' });
 });
 
@@ -131,18 +77,10 @@ exports.uploadPublicEvent = asyncHandler(async (req, res) => {
     mode: { $in: ['external_dashboard', 'standalone_album'] },
     externalPortalEnabled: { $ne: false },
     'externalPortalSettings.albumEnabled': { $ne: false }
-  }).select('_id owner plan planExpiresAt addons externalPortalSettings');
+  });
   if (!event) {
     const error = new Error('Album no disponible');
     error.statusCode = 404;
-    throw error;
-  }
-  const owner = await User.findById(event.owner).select('plan subscriptionPlan subscriptionStatus subscriptionCurrentPeriodEnd');
-  const limits = getEffectivePlanLimits(owner, event);
-  const currentPhotos = await AlbumAsset.countDocuments({ event: event._id, status: { $ne: 'rejected' } });
-  if (limits.album_photos && currentPhotos >= limits.album_photos) {
-    const error = new Error(`Este evento alcanzó el límite de ${limits.album_photos} fotografías del plan actual`);
-    error.statusCode = 402;
     throw error;
   }
 
@@ -158,22 +96,18 @@ exports.uploadPublicEvent = asyncHandler(async (req, res) => {
     }
   }
 
-  const upload = await uploadAlbumFile(req.file, event.owner, event._id);
   const status = initialModerationStatus({
     guest,
     settings: event.externalContent?.moderationSettings || {},
     kind: 'album',
     requireApproval: true
   });
-  const asset = await AlbumAsset.create({
+  const asset = await createAlbumAsset(req.file, event._id, {
     owner: event.owner,
     event: event._id,
     guest: guest?._id,
     uploaderName: req.body.name || guest?.name,
     uploaderEmail: email || guest?.email,
-    key: upload.key,
-    url: upload.url,
-    size: req.file?.size,
     status,
     reviewedAt: status === 'approved' ? new Date() : undefined
   });
@@ -202,7 +136,7 @@ exports.uploadPublicEvent = asyncHandler(async (req, res) => {
 exports.list = asyncHandler(async (req, res) => {
   const { event } = await requireEventAccess({ eventId: req.params.eventId, user: req.user, permission: 'review_album', select: '_id plan planExpiresAt title externalContent' });
   const assets = await AlbumAsset.find({ owner: event.owner, event: event._id }).sort('-createdAt');
-  res.json({ assets });
+  res.json({ assets, usage: await getAlbumUsage(event._id) });
 });
 
 exports.publicApproved = asyncHandler(async (req, res) => {
@@ -213,7 +147,7 @@ exports.publicApproved = asyncHandler(async (req, res) => {
     throw error;
   }
   const owner = await User.findById(invitation.owner).select('plan subscriptionPlan subscriptionStatus subscriptionCurrentPeriodEnd');
-  const event = await Event.findById(invitation.event).select('_id plan planExpiresAt');
+  const event = await Event.findById(invitation.event);
   assertEffectivePlanFeature(owner, event, 'collective_album', 'El álbum colectivo está disponible desde el plan Essential');
   const assets = await AlbumAsset.find({ invitation: invitation._id, status: 'approved' })
     .select('url uploaderName createdAt tags')
@@ -225,10 +159,10 @@ exports.publicApproved = asyncHandler(async (req, res) => {
 exports.publicEventApproved = asyncHandler(async (req, res) => {
   const event = await Event.findOne({
     externalPortalSlug: req.params.portalSlug,
-    mode: 'external_dashboard',
+    mode: { $in: ['external_dashboard', 'standalone_album'] },
     externalPortalEnabled: { $ne: false },
     'externalPortalSettings.albumEnabled': { $ne: false }
-  }).select('_id owner plan planExpiresAt');
+  });
   if (!event) {
     const error = new Error('Album no disponible');
     error.statusCode = 404;
@@ -290,4 +224,12 @@ exports.update = asyncHandler(async (req, res) => {
   });
 
   res.json({ asset });
+});
+
+exports.remove = asyncHandler(async (req, res) => {
+  const { event } = await requireEventAccess({ eventId: req.params.eventId, user: req.user, permission: 'review_album' });
+  const asset = await AlbumAsset.findOne({ _id: req.params.assetId, event: event._id, owner: event.owner });
+  if (!asset) return res.status(404).json({ message: 'Foto no encontrada' });
+  await deleteAlbumAsset(asset);
+  res.json({ message: 'Fotografia eliminada', usage: await getAlbumUsage(event._id) });
 });

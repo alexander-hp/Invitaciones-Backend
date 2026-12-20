@@ -447,6 +447,7 @@ const selfRegisterGuestBody = z.object({
   status: z.enum(['confirmed', 'pending', 'declined']).optional()
 }).strict();
 
+router.use('/public/:slug', require('../utils/publicEventValidity').requirePublicInvitationValidity);
 router.get('/public/:slug', publicInvitationLimiter, controller.publicBySlug);
 router.post('/public/:slug/self-register-guest', publicInvitationLimiter, validate(z.object({ body: selfRegisterGuestBody })), controller.selfRegisterGuest);
 router.get('/public/:slug/album', publicInvitationLimiter, controller.requirePublicAccess, albumController.publicApproved);

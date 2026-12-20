@@ -1,6 +1,6 @@
 const { DeleteObjectsCommand, ListObjectsV2Command, S3Client } = require('@aws-sdk/client-s3');
 const env = require('../config/env');
-const { getEffectivePlanDefinition, isSubscriptionActive, normalizePlan } = require('../config/plans');
+const { getEffectivePlanDefinition, isSubscriptionActive, normalizePlan, eventValidityEnd, eventPublicAvailability } = require('../config/plans');
 const AlbumAsset = require('../models/AlbumAsset');
 const Dedication = require('../models/Dedication');
 const Event = require('../models/Event');
@@ -180,11 +180,12 @@ function computeEventValidity(event, owner, effectivePlan) {
   let expiresAt = null;
   let billingSource = 'free_trial';
 
-  if (subActive && owner?.subscriptionCurrentPeriodEnd) {
+  if (subActive && event.plannerCovered && event.mode === 'invitation' &&
+      new Date(owner.subscriptionCurrentPeriodEnd) > eventValidityEnd(event)) {
     expiresAt = new Date(owner.subscriptionCurrentPeriodEnd);
     billingSource = 'planner_subscription';
-  } else if (event.planExpiresAt) {
-    expiresAt = new Date(event.planExpiresAt);
+  } else if (eventValidityEnd(event)) {
+    expiresAt = eventValidityEnd(event);
     billingSource = event.plan && event.plan !== 'free' ? 'event_plan' : 'free_trial';
   } else {
     // Plan Free o evento sin fecha explícita: vigencia comercial según duración del plan (Free = 30 días)
@@ -199,7 +200,7 @@ function computeEventValidity(event, owner, effectivePlan) {
   const diffMs = expiresAt.getTime() - now;
   const daysRemaining = Math.ceil(diffMs / MS_PER_DAY);
   let validityStatus = 'active';
-  if (daysRemaining <= 0) {
+  if (daysRemaining <= 0 || eventPublicAvailability(owner, event) !== 'active') {
     validityStatus = 'expired';
   } else if (daysRemaining <= 15) {
     validityStatus = 'expiring_soon';

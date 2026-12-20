@@ -60,6 +60,7 @@ const dedicationBody = z.object({
   visibility: z.enum(['public', 'hosts_only']).optional()
 }).strict();
 
+router.use('/:portalSlug', require('../utils/publicEventValidity').requireExternalEventValidity);
 router.get('/:portalSlug/config', controller.config);
 router.get('/:portalSlug/assets', controller.assets);
 router.get('/:portalSlug/gifts', controller.gifts);

@@ -485,30 +485,53 @@ function getPlanDefinition(plan) {
 }
 
 function getPlanLimits(user) {
-  return getPlanDefinition(user?.plan).limits;
+  return getPlanDefinition(effectivePlanKey(user)).limits;
 }
 
 function isSubscriptionActive(user) {
   const status = user?.subscriptionStatus;
   if (!['active', 'trialing'].includes(status)) return false;
   const periodEnd = user?.subscriptionCurrentPeriodEnd;
-  return !periodEnd || new Date(periodEnd) > new Date();
+  return Boolean(periodEnd && new Date(periodEnd) > new Date());
 }
 
 function isLegacyPro(user) {
-  return ['pro', 'organizer', 'studio', 'planner_studio'].includes(user?.plan);
+  return !user?.subscriptionPlan && !user?.stripeSubscriptionId &&
+    !user?.subscriptionStatus && ['pro', 'organizer', 'studio', 'planner_studio'].includes(user?.plan);
+}
+
+function eventValidityEnd(event) {
+  if (event?.planExpiresAt) return new Date(event.planExpiresAt);
+  if (!event?.createdAt && !event?.planActivatedAt) return null;
+  return planExpiresAt(event.planActivatedAt || event.createdAt, event.plan || 'free');
+}
+
+function hasActiveAlbumProduct(event) {
+  return event?.mode === 'standalone_album' &&
+    (event.addons || []).some((addon) => ['product_album_basic', 'product_album_large'].includes(addon.packageKey)) &&
+    eventValidityEnd(event) > new Date();
 }
 
 function isEventPlanActive(event) {
   if (!event?.plan || event.plan === 'free') return false;
   const normalized = normalizePlan(event.plan);
   if (!ACTIVE_EVENT_PLAN_KEYS.has(normalized) && !ACTIVE_EVENT_PLAN_KEYS.has(event.plan)) return false;
-  return !event?.planExpiresAt || new Date(event.planExpiresAt) > new Date();
+  return eventValidityEnd(event) > new Date();
+}
+
+function eventPublicAvailability(user, event) {
+  if (!event || event.status === 'archived') return 'unavailable';
+  if (event.plannerCovered && isSubscriptionActive(user) && event.mode === 'invitation') return 'active';
+  if (event.mode === 'standalone_album') return hasActiveAlbumProduct(event) ? 'active' : 'expired';
+  if (event.mode === 'external_dashboard') {
+    return isEventPlanActive(event) && getPlanDefinition(event.plan).limits.external_portal ? 'active' : 'expired';
+  }
+  return eventValidityEnd(event) > new Date() ? 'active' : 'expired';
 }
 
 function effectivePlanKey(user, event) {
   const hasSub = isLegacyPro(user) || isSubscriptionActive(user);
-  const subKey = hasSub && (!event || event.plannerCovered === true)
+  const subKey = hasSub && (!event || (event.plannerCovered === true && (!event.mode || event.mode === 'invitation')))
     ? normalizePlan(user?.subscriptionPlan || user?.plan || 'planner_pro_monthly')
     : null;
   const evtKey = isEventPlanActive(event) ? normalizePlan(event.plan) : null;
@@ -722,6 +745,11 @@ function applyEventAddonsToDefinition(planDef, event) {
         limits.memory_book = true;
         limits.guest_photo_search = true;
         limits.album_photos = Math.max(Number(limits.album_photos) || 20, targetPhotos);
+        limits.external_access = Math.max(Number(limits.external_access) || 0, 3);
+        limits.albumStorageBytes = Math.max(Number(limits.albumStorageBytes) || 0, 512 * 1024 * 1024);
+        limits.album_storage = limits.albumStorageBytes >= 1024 * 1024 * 1024
+          ? `${Math.round(limits.albumStorageBytes / (1024 * 1024 * 1024) * 10) / 10} GB`
+          : `${Math.round(limits.albumStorageBytes / (1024 * 1024))} MB`;
         if (addon.packageKey === 'product_album_large') {
           limits.album_storage = '5 GB';
           limits.albumStorageBytes = Math.max(Number(limits.albumStorageBytes) || 0, 5120 * 1024 * 1024);
@@ -745,7 +773,9 @@ function applyEventAddonsToDefinition(planDef, event) {
 
 function getEffectivePlanDefinition(user, event) {
   const baseDef = getPlanDefinition(effectivePlanKey(user, event));
-  return applyEventAddonsToDefinition(baseDef, event);
+  return event && eventPublicAvailability(user, event) !== 'active'
+    ? baseDef
+    : applyEventAddonsToDefinition(baseDef, event);
 }
 
 function getEffectivePlanLimits(user, event) {
@@ -793,12 +823,16 @@ function planExpiresAt(fromDate, planKey) {
   const definition = getPlanDefinition(planKey);
   if (definition.durationMonths) {
     const expiresAt = new Date(fromDate || Date.now());
-    expiresAt.setMonth(expiresAt.getMonth() + definition.durationMonths);
+    const day = expiresAt.getUTCDate();
+    expiresAt.setUTCDate(1);
+    expiresAt.setUTCMonth(expiresAt.getUTCMonth() + definition.durationMonths);
+    const daysInMonth = new Date(Date.UTC(expiresAt.getUTCFullYear(), expiresAt.getUTCMonth() + 1, 0)).getUTCDate();
+    expiresAt.setUTCDate(Math.min(day, daysInMonth));
     return expiresAt;
   }
   if (definition.durationDays) {
     const expiresAt = new Date(fromDate || Date.now());
-    expiresAt.setDate(expiresAt.getDate() + definition.durationDays);
+    expiresAt.setUTCDate(expiresAt.getUTCDate() + definition.durationDays);
     return expiresAt;
   }
   return undefined;
@@ -816,6 +850,9 @@ module.exports = {
   getPlanLimits,
   isSubscriptionActive,
   isEventPlanActive,
+  eventValidityEnd,
+  eventPublicAvailability,
+  hasActiveAlbumProduct,
   effectivePlanKey,
   getEffectivePlanDefinition,
   getEffectivePlanLimits,

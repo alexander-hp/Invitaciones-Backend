@@ -30,8 +30,9 @@ const publicRsvpBody = z.object({
   phoneNationalNumber: z.string().regex(/^\d+$/, 'Numero de telefono invalido').min(6).max(15).optional()
 }).strict();
 
-router.post('/public/:slug', publicRsvpLimiter, validate(z.object({ body: publicRsvpBody })), controller.submitPublic);
-router.post('/public-event/:portalSlug', publicRsvpLimiter, validate(z.object({ body: publicRsvpBody })), controller.submitPublicEvent);
+const { requirePublicInvitationValidity, requireExternalEventValidity } = require('../utils/publicEventValidity');
+router.post('/public/:slug', publicRsvpLimiter, requirePublicInvitationValidity, validate(z.object({ body: publicRsvpBody })), controller.submitPublic);
+router.post('/public-event/:portalSlug', publicRsvpLimiter, requireExternalEventValidity, validate(z.object({ body: publicRsvpBody })), controller.submitPublicEvent);
 router.get('/event/:eventId', protect, controller.listByEvent);
 router.get('/event/:eventId/export', protect, controller.exportByEvent);
 

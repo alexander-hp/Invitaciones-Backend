@@ -19,7 +19,7 @@ async function ownerPlanUserFor(event, currentUser) {
 }
 
 async function requireEventAccess({ eventId, user, permission = 'view_event', select = '' }) {
-  const event = await Event.findById(eventId).select(`${select} owner plan planExpiresAt plannerCovered plannerAssignedAt addons`).lean(false);
+  const event = await Event.findById(eventId).select(`${select} owner mode status createdAt plan planActivatedAt planExpiresAt plannerCovered plannerAssignedAt addons`).lean(false);
   if (!event) {
     const error = new Error('Evento no encontrado');
     error.statusCode = 404;

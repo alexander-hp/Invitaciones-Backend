@@ -277,6 +277,7 @@ const memberUpdateBody = z.object({
   status: z.enum(['invited', 'active', 'disabled']).optional()
 }).strict().refine((body) => Object.keys(body).length > 0, 'Se requiere al menos un campo');
 
+router.use('/public/:portalSlug', require('../utils/publicEventValidity').requireExternalEventValidity);
 router.get('/public/:portalSlug', controller.publicByPortalSlug);
 router.get('/public/:portalSlug/album', albumController.publicEventApproved);
 router.post('/public/:portalSlug/guest-access', guestIdentityLimiter, validate(z.object({ body: publicEmailBody })), controller.publicGuestAccess);
@@ -300,6 +301,7 @@ router.patch('/:eventId/tables/:tableId', validate(z.object({ body: tableUpdateB
 router.delete('/:eventId/tables/:tableId', tableController.remove);
 router.get('/:eventId/album', albumController.list);
 router.patch('/:eventId/album/:assetId', validate(z.object({ body: albumUpdateBody })), albumController.update);
+router.delete('/:eventId/album/:assetId', albumController.remove);
 router.get('/:eventId/song-requests', songRequestController.list);
 router.get('/:eventId/song-requests/promotion-options', songRequestController.promotionOptions);
 router.post('/:eventId/song-requests', validate(z.object({ body: songRequestBody })), songRequestController.create);

@@ -167,6 +167,8 @@ const eventSchema = new mongoose.Schema({
   planExpiresAt: Date,
   plannerCovered: { type: Boolean, default: false, index: true },
   plannerAssignedAt: Date,
+  albumUploadLockToken: { type: String, select: false },
+  albumUploadLockUntil: { type: Date, select: false },
   appliedPaymentIds: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Payment', select: false }],
   addons: [{
     packageKey: { type: String, required: true, trim: true },

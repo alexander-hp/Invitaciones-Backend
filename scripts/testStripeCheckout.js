@@ -7,6 +7,7 @@ const webhookUrl = process.env.STRIPE_TEST_WEBHOOK_URL || 'http://localhost:4000
 const runId = Date.now();
 const email = `stripe.${runId}@example.com`;
 const password = 'StripeTest123!';
+const packageKey = process.env.STRIPE_TEST_PACKAGE || 'signature';
 
 function assertEnv() {
   if (!process.env.STRIPE_SECRET_KEY) throw new Error('STRIPE_SECRET_KEY no configurado');
@@ -65,11 +66,7 @@ async function postSignedWebhook(stripe, session) {
     livemode: false,
     type: 'checkout.session.completed',
     data: {
-      object: {
-        ...session,
-        payment_status: 'paid',
-        status: 'complete'
-      }
+      object: session
     }
   });
   const signature = stripe.webhooks.generateTestHeaderString({
@@ -121,30 +118,65 @@ async function main() {
   const checkout = await api('/payments/checkout', {
     method: 'POST',
     token,
-    body: { package: 'event_12m', event: eventId }
+    body: { package: packageKey, ...(packageKey === 'signature' ? { event: eventId } : {}) }
   });
   if (!checkout.sessionId || !checkout.checkoutUrl) throw new Error('Checkout no devolvio sessionId/checkoutUrl');
   console.log(`[stripe:test] checkout session ${checkout.sessionId}`);
 
   const session = await stripe.checkout.sessions.retrieve(checkout.sessionId);
-  if (session.metadata?.package !== 'event_12m') throw new Error('Stripe session metadata.package inesperado');
-  if (session.metadata?.eventId !== eventId) throw new Error('Stripe session metadata.eventId inesperado');
+  if (session.livemode || session.metadata?.package !== packageKey) throw new Error('Stripe session metadata.package inesperado');
+  if (packageKey === 'signature' && session.metadata?.eventId !== eventId) throw new Error('Stripe session metadata.eventId inesperado');
   if (!session.metadata?.paymentId) throw new Error('Stripe session sin metadata.paymentId');
   console.log('[stripe:test] stripe session retrieved');
 
-  const webhookResponse = await postSignedWebhook(stripe, session);
+  if (session.amount_total !== require('../src/config/plans').getPlanDefinition(packageKey).amount || session.currency !== 'mxn') {
+    throw new Error('Stripe no coincide con el catalogo');
+  }
+  const pending = await api('/payments/confirm-session', { method: 'POST', token, body: { sessionId: session.id } });
+  if (pending.confirmed) throw new Error('Se activo una sesion sin pagar');
+  const webhookResponse = await postSignedWebhook(stripe, { ...session, status: 'complete', payment_status: 'paid' });
   if (!webhookResponse.ok) {
     const text = await webhookResponse.text();
     throw new Error(`Webhook fallo ${webhookResponse.status}: ${text}`);
   }
   console.log('[stripe:test] signed webhook accepted');
 
-  const status = await api(`/payments/status?eventId=${eventId}`, { token });
-  if (status.eventPlan !== 'event_12m') throw new Error(`Plan de evento esperado event_12m, recibido ${status.eventPlan}`);
-  if (!status.eventPlanExpiresAt) throw new Error('Evento pagado no devolvio fecha de expiracion');
-  const payment = (status.payments || []).find((item) => item.stripeSessionId === checkout.sessionId);
-  if (!payment || payment.status !== 'paid') throw new Error('Pago no quedo marcado como paid');
-  console.log('[stripe:test] payment paid and event plan unlocked');
+  const unpaidStatus = await api(`/payments/status?eventId=${eventId}`, { token });
+  if (unpaidStatus.eventPlan !== 'free' || unpaidStatus.subscriptionActive) throw new Error('Webhook de sesion impaga activo plan');
+  console.log('[stripe:test] real unpaid session cannot activate an event');
+  if (process.env.STRIPE_TEST_COMPLETE === 'true') {
+    console.log('[stripe:test] Complete the TEST checkout with a test card:');
+    console.log(checkout.checkoutUrl);
+    let confirmed;
+    for (let i = 0; i < 180; i++) {
+      confirmed = await api('/payments/confirm-session', { method: 'POST', token, body: { sessionId: session.id } });
+      if (confirmed.confirmed) break;
+      await new Promise(resolve => setTimeout(resolve, 2000));
+    }
+    if (!confirmed?.confirmed) throw new Error('No se completo el pago de prueba');
+    const status = await api(`/payments/status?eventId=${eventId}`, { token });
+    if (session.mode === 'subscription') {
+      if (!status.subscriptionActive || status.subscriptionPlan !== packageKey) throw new Error('Suscripcion no activada');
+      const completed = await stripe.checkout.sessions.retrieve(session.id);
+      const subscription = await stripe.subscriptions.retrieve(completed.subscription);
+      if (subscription.livemode) throw new Error('Suscripcion no pertenece al entorno Test');
+      console.log('[stripe:test] real test subscription activated');
+      const canceled = await stripe.subscriptions.cancel(subscription.id);
+      const payload = JSON.stringify({ id: `evt_local_cancel_${runId}`, type: 'customer.subscription.deleted',
+        data: { object: canceled }, livemode: false });
+      await request(webhookUrl, { method: 'POST', body: JSON.parse(payload),
+        headers: { 'Stripe-Signature': stripe.webhooks.generateTestHeaderString({ payload, secret: process.env.STRIPE_WEBHOOK_SECRET }) } });
+      const afterCancel = await api('/payments/status', { token });
+      if (afterCancel.subscriptionActive || afterCancel.subscriptionStatus !== 'canceled') throw new Error('Cancelacion no sincronizada');
+      console.log('[stripe:test] test subscription canceled and access disabled');
+    } else {
+      if (status.eventPlan !== packageKey || !status.eventPlanExpiresAt) throw new Error('Plan no activado');
+      console.log('[stripe:test] real paid session activates the event');
+    }
+  } else {
+    await stripe.checkout.sessions.expire(session.id);
+    console.log('[stripe:test] unpaid session expired; no charge made');
+  }
   console.log('[stripe:test] PASS');
 }
 

@@ -15,7 +15,7 @@ async function ownedInvitation(id, owner) {
 }
 
 async function maxRevisionsForInvitation(invitation, user) {
-  const event = invitation?.event ? await Event.findById(invitation.event).select('_id plan planExpiresAt') : null;
+  const event = invitation?.event ? await Event.findById(invitation.event).select('_id mode status createdAt plan planActivatedAt planExpiresAt plannerCovered addons') : null;
   const limits = getEffectivePlanLimits(user, event);
   return Math.max(1, Number(limits?.design_history || 20));
 }

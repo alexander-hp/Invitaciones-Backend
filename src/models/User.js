@@ -20,10 +20,11 @@ const userSchema = new mongoose.Schema({
   avatarUrl: { type: String, trim: true },
   plan: { type: String, enum: ['free', 'essential', 'signature', 'experience', 'studio', 'planner_studio', 'event', 'pro', 'basic', 'premium', 'organizer'], default: 'free' },
   subscriptionPlan: { type: String, enum: ['planner_studio_monthly', 'planner_studio_yearly', 'planner_pro_monthly', 'planner_pro_yearly'] },
-  subscriptionStatus: { type: String, enum: ['inactive', 'active', 'trialing', 'past_due', 'canceled', 'unpaid', 'incomplete'], default: 'inactive', index: true },
+  subscriptionStatus: { type: String, enum: ['inactive', 'active', 'trialing', 'past_due', 'canceled', 'unpaid', 'incomplete', 'incomplete_expired', 'paused'], default: 'inactive', index: true },
   stripeCustomerId: { type: String, index: true },
   stripeSubscriptionId: { type: String, index: true },
-  subscriptionCurrentPeriodEnd: Date
+  subscriptionCurrentPeriodEnd: Date,
+  subscriptionCancelAtPeriodEnd: { type: Boolean, default: false }
 }, { timestamps: true });
 
 userSchema.methods.comparePassword = function comparePassword(password) {
