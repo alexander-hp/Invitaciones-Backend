@@ -6,6 +6,9 @@ function notFound(req, _res, next) {
 
 function errorHandler(error, _req, res, _next) {
   let statusCode = error.statusCode;
+  if (!statusCode && ['JsonWebTokenError', 'TokenExpiredError', 'NotBeforeError'].includes(error.name)) {
+    return res.status(401).json({ message: 'Sesion invalida o vencida' });
+  }
   if (!statusCode && (error.name === 'ValidationError' || error.name === 'CastError')) {
     statusCode = 400;
   }

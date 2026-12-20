@@ -189,11 +189,11 @@ function buildRsvpData({ invitation, guest, payload, emailNormalized }) {
 
 async function findExistingRsvp(invitation, guest, emailNormalized, phoneE164) {
   if (guest) {
-    const byGuest = await Rsvp.findOne({ invitation: invitation._id, guest: guest._id });
+    const byGuest = await Rsvp.findOne({ event: invitation.event, invitation: invitation._id, guest: guest._id });
     if (byGuest) return byGuest;
   }
   if (emailNormalized) {
-    const byEmail = await Rsvp.findOne({ invitation: invitation._id, emailNormalized });
+    const byEmail = await Rsvp.findOne({ event: invitation.event, invitation: invitation._id, emailNormalized });
     if (byEmail) return byEmail;
   }
   if (phoneE164) {
@@ -204,11 +204,11 @@ async function findExistingRsvp(invitation, guest, emailNormalized, phoneE164) {
 
 async function findExistingEventRsvp(event, guest, emailNormalized) {
   if (guest) {
-    const byGuest = await Rsvp.findOne({ event: event._id, invitation: { $exists: false }, guest: guest._id });
+    const byGuest = await Rsvp.findOne({ event: event._id, invitation: null, guest: guest._id });
     if (byGuest) return byGuest;
   }
   if (emailNormalized) {
-    return Rsvp.findOne({ event: event._id, invitation: { $exists: false }, emailNormalized });
+    return Rsvp.findOne({ event: event._id, invitation: null, emailNormalized });
   }
   return null;
 }

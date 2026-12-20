@@ -24,21 +24,14 @@ const rsvpSchema = new mongoose.Schema({
   phoneVerificationStatus: { type: String, enum: ['not_started', 'pending', 'verified', 'failed'], default: 'not_started' }
 }, { timestamps: true });
 
+// The event and invitation (null for an external portal) define the response scope.
 rsvpSchema.index(
-  { invitation: 1, guest: 1 },
+  { event: 1, invitation: 1, guest: 1 },
   { unique: true, partialFilterExpression: { guest: { $type: 'objectId' } } }
 );
 rsvpSchema.index(
-  { invitation: 1, emailNormalized: 1 },
+  { event: 1, invitation: 1, emailNormalized: 1 },
   { unique: true, partialFilterExpression: { emailNormalized: { $type: 'string' } } }
-);
-rsvpSchema.index(
-  { event: 1, guest: 1 },
-  { unique: true, partialFilterExpression: { invitation: { $exists: false }, guest: { $type: 'objectId' } } }
-);
-rsvpSchema.index(
-  { event: 1, emailNormalized: 1 },
-  { unique: true, partialFilterExpression: { invitation: { $exists: false }, emailNormalized: { $type: 'string' } } }
 );
 
 module.exports = mongoose.model('Rsvp', rsvpSchema);

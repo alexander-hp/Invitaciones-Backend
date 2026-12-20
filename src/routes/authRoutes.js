@@ -1,9 +1,18 @@
 ﻿const express = require('express');
 const controller = require('../controllers/authController');
+const rateLimit = require('express-rate-limit');
+const env = require('../config/env');
 const { protect } = require('../middleware/auth');
 const { validate, z } = require('../utils/validate');
 
 const router = express.Router();
+const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, max: 30,
+  standardHeaders: true, legacyHeaders: false,
+  skip: () => env.nodeEnv !== 'production',
+  message: { message: 'Demasiados intentos. Intenta de nuevo en 15 minutos.' }
+});
+router.use(['/register', '/login', '/social', '/password-reset', '/password-reset/confirm'], authLimiter);
 const accountRole = z.enum(['client', 'organizer', 'venue_owner', 'vendor']);
 const accountType = z.enum(['client', 'organizer', 'venue_owner', 'vendor', 'planner', 'staff']);
 

@@ -9,7 +9,10 @@ process.env.STRIPE_WEBHOOK_SECRET = 'whsec_simulated';
 process.env.APPLE_CLIENT_ID = 'hardening.test';
 process.env.ALLOW_DEV_PLAN_SWITCH = 'false';
 process.env.ALLOW_UNVERIFIED_SOCIAL_LOGIN = 'false';
+process.env.STRIPE_EXPECTED_ACCOUNT_ID = '';
+process.env.STRIPE_MODE = '';
 const env = require('../src/config/env');
+const { assertStripeAccount, keyMode, checkoutItems, priceMatchesPlan } = require('../src/config/stripeCatalog');
 const { getCheckoutItemDefinition, getEffectivePlanLimits, planExpiresAt } = require('../src/config/plans');
 const Event = require('../src/models/Event');
 const Guest = require('../src/models/Guest');
@@ -17,6 +20,7 @@ const User = require('../src/models/User');
 const Payment = require('../src/models/Payment');
 const EventMember = require('../src/models/EventMember');
 const Invitation = require('../src/models/Invitation');
+const Rsvp = require('../src/models/Rsvp');
 const AlbumAsset = require('../src/models/AlbumAsset');
 const EventAccessToken = require('../src/models/EventAccessToken');
 const { S3Client, PutObjectCommand, DeleteObjectCommand } = require('@aws-sdk/client-s3');
@@ -76,12 +80,45 @@ async function request(path, method = 'GET', body, token, expected = 200, header
 }
 
 async function main() {
+  const previousStripeAccount = env.stripeExpectedAccountId;
+  const previousStripeMode = env.stripeMode;
+  env.stripeExpectedAccountId = 'acct_velisse_test';
+  env.stripeMode = 'test';
+  await assert.rejects(assertStripeAccount({ accounts: { retrieve: async () => ({ id: 'acct_wrong' }) } }), { statusCode: 503 });
+  await assertStripeAccount({ accounts: { retrieve: async () => ({ id: 'acct_velisse_test' }) } });
+  env.stripeMode = 'live';
+  await assert.rejects(assertStripeAccount({}), { statusCode: 503 });
+  env.stripeExpectedAccountId = previousStripeAccount;
+  env.stripeMode = previousStripeMode;
+  assert.equal(keyMode('rk_test_fake'), 'test');
+  assert.equal(checkoutItems().length, 21);
+  for (const item of checkoutItems()) {
+    const price = { active: true, currency: 'mxn', unit_amount: item.amount,
+      type: item.billingType === 'subscription' ? 'recurring' : 'one_time',
+      recurring: { interval: item.billingCycle === 'yearly' ? 'year' : 'month', interval_count: 1 } };
+    assert(priceMatchesPlan(price, item));
+    assert(!priceMatchesPlan({ ...price, unit_amount: price.unit_amount - 1 }, item));
+  }
+  console.log('Stripe account, mode and catalog contract: OK');
   const dbName = 'hardening_test_' + crypto.randomBytes(8).toString('hex');
   await mongoose.connect(process.env.HARDENING_TEST_MONGO_URI || 'mongodb://127.0.0.1:27017', { dbName });
-  await Promise.all([Event.init(), Guest.init(), User.init(), Payment.init(), EventMember.init()]);
+  await Promise.all([Event.init(), Guest.init(), User.init(), Payment.init(), EventMember.init(), Rsvp.init()]);
   server = app.listen(0, '127.0.0.1');
   await new Promise((resolve) => server.once('listening', resolve));
   base = 'http://127.0.0.1:' + server.address().port;
+  await request('/health');
+  await request('/ready');
+  await request('/api/auth/me', 'GET', null, 'invalid-token', 401);
+  await request('/api/auth/me', 'GET', null, jwt.sign({ sub: 'test' }, env.jwtSecret, { expiresIn: -1 }), 401);
+  const previousNodeEnv = env.nodeEnv;
+  env.nodeEnv = 'production';
+  try {
+    for (let i = 0; i < 30; i++) await request('/api/auth/login', 'POST', {}, null, 400);
+    await request('/api/auth/login', 'POST', {}, null, 429);
+    await request('/ready');
+  } finally {
+    env.nodeEnv = previousNodeEnv;
+  }
   const owner = await User.create({ name: 'Owner', email: 'owner@example.test' });
   const auth = jwt.sign({ sub: owner.id }, env.jwtSecret, { expiresIn: '1h' });
   const event = await Event.create({ owner: owner.id, title: 'Test event', date: new Date(), type: 'otro',
@@ -105,6 +142,12 @@ async function main() {
   await request('/api/external/hardening/rsvp', 'POST', { guest: other.id, response: 'confirmed' }, linked.guestSessionToken, 403);
   await request('/api/rsvps/public-event/hardening', 'POST', { name: guest.name, email: guest.email, response: 'confirmed' }, null, 401);
   await request('/api/external/hardening/rsvp', 'POST', { guest: guest.id, response: 'confirmed', dietaryRestrictions: 'None' }, linked.guestSessionToken);
+  const anotherEvent = await Event.create({ owner: owner.id, title: 'Another event', date: new Date(), type: 'otro' });
+  const responseData = { name: 'Guest', emailNormalized: guest.email, response: 'confirmed' };
+  await Rsvp.create({ ...responseData, event: anotherEvent.id });
+  await assert.rejects(Rsvp.create({ ...responseData, event: event.id }), { code: 11000 });
+  await assert.rejects(Rsvp.create({ ...responseData, event: anotherEvent.id, invitation: null }), { code: 11000 });
+  assert.equal(await Rsvp.countDocuments({ emailNormalized: guest.email }), 2);
   await request('/api/external/hardening/song-requests', 'POST', { guest: guest.id, title: 'Test song' }, null, 401);
   const inviteToken = crypto.randomBytes(32).toString('hex');
   const collaborator = await User.create({ name: 'Collaborator', email: 'member@example.test' });

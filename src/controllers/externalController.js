@@ -301,7 +301,7 @@ exports.identifyGuest = asyncHandler(async (req, res) => {
 exports.myStatus = asyncHandler(async (req, res) => {
   const { event, guest } = await verifyGuestSession(req, req.params.portalSlug);
   const [rsvp, albumUploads, songRequests, dedications] = await Promise.all([
-    Rsvp.findOne({ event: event._id, invitation: { $exists: false }, guest: guest._id }),
+    Rsvp.findOne({ event: event._id, invitation: null, guest: guest._id }),
     AlbumAsset.find({ event: event._id, guest: guest._id }).sort('-createdAt').limit(100),
     SongRequest.find({ event: event._id, guest: guest._id }).sort('-createdAt').limit(100),
     Dedication.find({ event: event._id, guest: guest._id }).sort('-createdAt').limit(100)
@@ -354,7 +354,7 @@ exports.rsvp = asyncHandler(async (req, res) => {
     message: req.validated.body.message
   };
   const rsvp = await Rsvp.findOneAndUpdate(
-    { event: event._id, invitation: { $exists: false }, guest: guest._id },
+    { event: event._id, invitation: null, guest: guest._id },
     data,
     { upsert: true, new: true, setDefaultsOnInsert: true }
   );

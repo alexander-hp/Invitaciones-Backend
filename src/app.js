@@ -3,12 +3,14 @@ const cors = require('cors');
 const helmet = require('helmet');
 const morgan = require('morgan');
 const rateLimit = require('express-rate-limit');
+const mongoose = require('mongoose');
 const env = require('./config/env');
 const routes = require('./routes');
 const { notFound, errorHandler } = require('./middleware/error');
 const paymentController = require('./controllers/paymentController')
 
 const app = express();
+if (env.trustedProxies.length) app.set('trust proxy', env.trustedProxies);
 
 app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
 app.use((req, res, next) => {
@@ -35,17 +37,25 @@ app.use((req, res, next) => {
     }
   })(req, res, next);
 });
-app.use(rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: 1500,
-  skip: () => env.nodeEnv !== 'production'
-}));
-
 app.post(
   '/webhook',
   express.raw({ type: 'application/json' }),
   paymentController.webhook
 );
+
+app.get('/health', (_req, res) => res.json({ ok: true, service: 'invitaciones-api' }));
+app.get('/ready', (_req, res) => {
+  const ready = mongoose.connection.readyState === 1;
+  res.status(ready ? 200 : 503).json({ ok: ready });
+});
+
+app.use(rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 1500,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: () => env.nodeEnv !== 'production'
+}));
 
 app.use(express.json({
   limit: '2mb',
@@ -57,8 +67,6 @@ app.use(express.urlencoded({ extended: true }));
 app.use(morgan(env.nodeEnv === 'production' ? 'combined' : 'dev', {
   skip: (req) => req.originalUrl.startsWith('/api/guests/whatsapp-pass/')
 }));
-
-app.get('/health', (_req, res) => res.json({ ok: true, service: 'invitaciones-api' }));
 
 const fs = require('fs');
 const path = require('path');

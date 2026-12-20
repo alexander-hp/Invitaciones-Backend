@@ -286,7 +286,8 @@ async function getOpenWaSessionStatus() {
   const baseUrl = env.openWaBaseUrl.replace(/\/$/, '');
   try {
     const response = await fetch(`${baseUrl}/api/sessions/${encodeURIComponent(env.openWaSessionId)}`, {
-      headers: { 'X-API-Key': env.openWaApiKey }
+      headers: { 'X-API-Key': env.openWaApiKey },
+      signal: AbortSignal.timeout(env.whatsappOpenWaTimeoutMs)
     });
     const data = await response.json().catch(() => ({}));
     return {

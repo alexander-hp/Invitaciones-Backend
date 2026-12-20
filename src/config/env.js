@@ -7,9 +7,16 @@ if (nodeEnv === 'production' && (!jwtSecret || jwtSecret === 'dev_secret')) {
   throw new Error('JWT_SECRET must be configured with a non-default value in production');
 }
 
+// Trust only explicitly configured proxy networks, never arbitrary forwarded headers.
+const trustedProxies = String(process.env.TRUST_PROXY || '').split(',').map(value => value.trim()).filter(Boolean);
+if (trustedProxies.some(value => /^(true|false|\d+)$/i.test(value))) {
+  throw new Error('TRUST_PROXY must contain trusted IP addresses or CIDR networks');
+}
+
 module.exports = {
   port: Number(process.env.PORT || 4000),
   nodeEnv,
+  trustedProxies,
   clientUrl: process.env.CLIENT_URL || 'http://localhost:4200',
   frontendUrl: process.env.FRONTEND_URL || process.env.CLIENT_URL || 'http://localhost:4200',
   apiPublicBaseUrl: process.env.API_PUBLIC_BASE_URL || '',
@@ -34,6 +41,8 @@ module.exports = {
   unsplashAccessKey: process.env.UNSPLASH_ACCESS_KEY || '',
   stripeSecretKey: process.env.STRIPE_SECRET_KEY || '',
   stripeWebhookSecret: process.env.STRIPE_WEBHOOK_SECRET || '',
+  stripeExpectedAccountId: process.env.STRIPE_EXPECTED_ACCOUNT_ID || '',
+  stripeMode: process.env.STRIPE_MODE || '',
   stripePriceEssential6m: process.env.STRIPE_PRICE_ESSENTIAL_6M || '',
   stripePriceSignature12m: process.env.STRIPE_PRICE_SIGNATURE_12M || process.env.STRIPE_PRICE_EVENT_12M || '',
   stripePriceExperience12m: process.env.STRIPE_PRICE_EXPERIENCE_12M || '',

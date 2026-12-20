@@ -8,7 +8,6 @@ const VisualTemplateUsage = require('../models/VisualTemplateUsage');
 const env = require('../config/env');
 const {
   COMMERCIAL_CATALOG,
-  PLAN_DEFINITIONS,
   EXTRA_PACKAGE_DEFINITIONS,
   normalizePlan,
   getPlanDefinition,
@@ -25,23 +24,9 @@ const {
 } = require('../config/plans');
 const asyncHandler = require('../utils/asyncHandler');
 const { requireEventAccess } = require('../utils/eventAccess');
+const { assertStripeAccount, priceIdForPlan, priceMatchesPlan, canonicalPlans } = require('../config/stripeCatalog');
 
 const stripe = env.stripeSecretKey ? new Stripe(env.stripeSecretKey) : null;
-const CANONICAL_PLAN_KEYS = [
-  'free',
-  'essential',
-  'signature',
-  'experience',
-  'external_dashboard_12m',
-  'planner_studio_monthly',
-  'planner_studio_yearly',
-  'planner_pro_monthly',
-  'planner_pro_yearly'
-];
-
-function canonicalPlans() {
-  return CANONICAL_PLAN_KEYS.map((key) => PLAN_DEFINITIONS[key]);
-}
 
 function groupedPlans() {
   const plans = canonicalPlans();
@@ -51,34 +36,6 @@ function groupedPlans() {
     externalDashboard: plans.filter((plan) => plan.key === 'external_dashboard_12m'),
     subscriptions: plans.filter((plan) => plan.billingType === 'subscription')
   };
-}
-
-function priceIdForPlan(plan) {
-  const map = {
-    STRIPE_PRICE_ESSENTIAL_6M: env.stripePriceEssential6m,
-    STRIPE_PRICE_SIGNATURE_12M: env.stripePriceSignature12m,
-    STRIPE_PRICE_EXPERIENCE_12M: env.stripePriceExperience12m,
-    STRIPE_PRICE_EVENT_12M: env.stripePriceEvent12m,
-    STRIPE_PRICE_EXTERNAL_DASHBOARD_12M: env.stripePriceExternalDashboard12m,
-    STRIPE_PRICE_PLANNER_STUDIO_MONTHLY: env.stripePricePlannerStudioMonthly,
-    STRIPE_PRICE_PLANNER_STUDIO_YEARLY: env.stripePricePlannerStudioYearly,
-    STRIPE_PRICE_PLANNER_PRO_MONTHLY: env.stripePricePlannerProMonthly,
-    STRIPE_PRICE_PLANNER_PRO_YEARLY: env.stripePricePlannerProYearly,
-    STRIPE_PRICE_ADDON_WHITE_LABEL: env.stripePriceAddonWhiteLabel,
-    STRIPE_PRICE_ADDON_EXTRA_GUESTS: env.stripePriceAddonExtraGuests,
-    STRIPE_PRICE_ADDON_EXTRA_PHOTOS: env.stripePriceAddonExtraPhotos,
-    STRIPE_PRICE_ADDON_DJ: env.stripePriceAddonDj,
-    STRIPE_PRICE_ADDON_PREMIUM_TEMPLATE: env.stripePriceAddonPremiumTemplate,
-    STRIPE_PRICE_ADDON_EXTRA_COLLABORATORS: env.stripePriceAddonExtraCollaborators,
-    STRIPE_PRICE_ADDON_EXTENSION: env.stripePriceAddonExtension,
-    STRIPE_PRICE_PRODUCT_ALBUM_BASIC: env.stripePriceProductAlbumBasic,
-    STRIPE_PRICE_PRODUCT_ALBUM_LARGE: env.stripePriceProductAlbumLarge,
-    STRIPE_PRICE_PRODUCT_RENEWAL: env.stripePriceProductRenewal,
-    STRIPE_PRICE_SERVICE_ASSISTANCE: env.stripePriceServiceAssistance,
-    STRIPE_PRICE_SERVICE_CUSTOM_DESIGN: env.stripePriceServiceCustomDesign,
-    STRIPE_PRICE_SERVICE_CONCIERGE: env.stripePriceServiceConcierge
-  };
-  return plan.stripePriceEnv ? map[plan.stripePriceEnv] : '';
 }
 
 function lineItemForPlan(plan) {
@@ -289,6 +246,7 @@ exports.billingPortal = asyncHandler(async (req, res) => {
   if (!stripe || !req.user.stripeCustomerId || !req.user.stripeSubscriptionId) {
     return res.status(409).json({ message: 'No hay una suscripcion de Stripe vinculada a tu cuenta.' });
   }
+  await assertStripeAccount(stripe);
   const session = await stripe.billingPortal.sessions.create({
     customer: req.user.stripeCustomerId,
     return_url: `${env.clientUrl}/new/plan`
@@ -346,7 +304,7 @@ exports.listPlans = asyncHandler(async (_req, res) => {
     checkoutItems: [...canonicalPlans().filter((plan) => plan.key !== 'free'), ...Object.values(EXTRA_PACKAGE_DEFINITIONS)].map((item) => ({
       packageKey: item.key,
       mode: item.billingType === 'subscription' ? 'subscription' : 'payment',
-      priceSource: !stripe ? 'disabled' : priceIdForPlan(item) ? 'stripe_price' : 'catalog'
+      priceSource: !stripe || (env.nodeEnv === 'production' && !priceIdForPlan(item)) ? 'disabled' : priceIdForPlan(item) ? 'stripe_price' : 'catalog'
     }))
   });
 });
@@ -514,6 +472,12 @@ exports.createCheckout = asyncHandler(async (req, res) => {
 
   const resolvedPriceId = priceIdForPlan(selected);
   const checkoutMode = selected.billingType === 'subscription' ? 'subscription' : 'payment';
+  if (stripe) {
+    await assertStripeAccount(stripe);
+    if (env.nodeEnv === 'production' && (!resolvedPriceId || !env.stripeWebhookSecret)) {
+      return res.status(503).json({ message: 'El precio o webhook de Stripe no esta configurado.' });
+    }
+  }
   if (stripe && checkoutMode === 'subscription') {
     const pending = await Payment.findOne({ owner: req.user._id, billingType: 'subscription', status: 'pending',
       stripeSessionId: { $exists: true, $ne: '' } }).sort('-createdAt');
@@ -533,11 +497,7 @@ exports.createCheckout = asyncHandler(async (req, res) => {
   }
   if (stripe && resolvedPriceId) {
     const price = await stripe.prices.retrieve(resolvedPriceId);
-    const interval = selected.billingCycle === 'yearly' ? 'year' : 'month';
-    if (!price.active || price.currency !== 'mxn' || price.unit_amount !== selected.amount ||
-        (checkoutMode === 'subscription'
-          ? price.type !== 'recurring' || price.recurring?.interval !== interval || price.recurring?.interval_count !== 1
-          : price.type !== 'one_time')) {
+    if (!priceMatchesPlan(price, selected)) {
       const error = new Error('El precio configurado en Stripe no coincide con el catalogo.');
       error.statusCode = 503;
       throw error;
@@ -619,6 +579,7 @@ exports.confirmSession = asyncHandler(async (req, res) => {
   if (!stripe) {
     return res.json({ confirmed: false, message: 'Stripe no está configurado.' });
   }
+  await assertStripeAccount(stripe);
 
   const sessionId = String(req.body?.sessionId || req.query?.sessionId || '').trim();
   const candidates = sessionId
@@ -777,6 +738,7 @@ exports.webhook = asyncHandler(async (req, res) => {
   } catch {
     return res.status(400).json({ message: 'Firma Stripe invalida' });
   }
+  await assertStripeAccount(stripe);
   console.log('Stripe event:', event.type);
 
   if (['checkout.session.completed', 'checkout.session.async_payment_succeeded'].includes(event.type)) {

@@ -643,6 +643,7 @@ exports.publicBySlug = asyncHandler(async (req, res) => {
     throw error;
   }
 
+  await require('../utils/publicEventValidity').assertPublicEventAvailable(invitation.event, invitation.owner);
   if (invitation.accessMode === 'guest_list' || invitation.accessMode === 'specific_users') {
     try {
       const { guest } = await verifyGuestSessionForEvent(req, invitation.event, invitation.slug);
