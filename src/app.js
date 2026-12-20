@@ -64,6 +64,7 @@ const fs = require('fs');
 const path = require('path');
 
 app.get('/api/qa-checklist', (_req, res) => {
+  if (env.nodeEnv === 'production') return res.sendStatus(404);
   const filePath = path.resolve(__dirname, '../../Invitaciones-Frontend/.agents/docs/checklist-verificacion-release.md');
   if (!fs.existsSync(filePath)) {
     return res.status(404).json({ message: 'Archivo no encontrado' });
@@ -74,6 +75,7 @@ app.get('/api/qa-checklist', (_req, res) => {
 });
 
 app.post('/api/qa-checklist', express.text({ type: '*/*' }), (req, res) => {
+  if (env.nodeEnv === 'production') return res.sendStatus(404);
   const filePath = path.resolve(__dirname, '../../Invitaciones-Frontend/.agents/docs/checklist-verificacion-release.md');
   let content = req.body;
   if (typeof content === 'object' && content !== null && content.markdown) {

@@ -9,6 +9,8 @@ const User = require('../models/User');
 const asyncHandler = require('../utils/asyncHandler');
 const { logEventActivity } = require('../services/eventLogService');
 const { requireEventAccess } = require('../utils/eventAccess');
+const { identifyExternalGuest } = require('../utils/externalGuestIdentity');
+const { signGuestSession } = require('../utils/guestSession');
 const emailService = require('../services/emailService');
 const env = require('../config/env');
 const { getPlanDefinition, getEffectivePlanLimits, assertEffectivePlanFeature, isSubscriptionActive, normalizePlan } = require('../config/plans');
@@ -49,27 +51,6 @@ function defaultPermissionsForRole(role) {
   return EventMember.ROLE_PERMISSIONS[role] || EventMember.ROLE_PERMISSIONS.client;
 }
 
-async function activateInvitedMembersForUser(user) {
-  if (!user?.email) return;
-  await EventMember.updateMany(
-    {
-      email: normalizeEmail(user.email),
-      status: 'invited',
-      $or: [{ user: { $exists: false } }, { user: null }, { user: user._id }]
-    },
-    {
-      $set: {
-        user: user._id,
-        status: 'active',
-        acceptedAt: new Date()
-      },
-      $unset: {
-        inviteTokenHash: '',
-        inviteTokenExpiresAt: ''
-      }
-    }
-  );
-}
 
 async function findOwnedOrMemberEvent(eventId, user, permission = 'view_event') {
   const owned = await Event.findOne({ _id: eventId, owner: user._id });
@@ -82,23 +63,6 @@ async function findOwnedOrMemberEvent(eventId, user, permission = 'view_event') 
     permissions: permission
   });
 
-  if (!member && user.email) {
-    const invited = await EventMember.findOne({
-      event: eventId,
-      email: normalizeEmail(user.email),
-      status: 'invited',
-      $or: [{ user: { $exists: false } }, { user: null }, { user: user._id }]
-    });
-    if (invited) {
-      invited.user = user._id;
-      invited.status = 'active';
-      invited.acceptedAt = invited.acceptedAt || new Date();
-      invited.inviteTokenHash = undefined;
-      invited.inviteTokenExpiresAt = undefined;
-      await invited.save();
-      if ((invited.permissions || []).includes(permission)) member = invited;
-    }
-  }
 
   if (!member) return null;
   member.lastUsedAt = new Date();
@@ -179,7 +143,6 @@ function publicExternalEvent(event) {
 }
 
 exports.list = asyncHandler(async (req, res) => {
-  await activateInvitedMembersForUser(req.user);
   const memberships = await EventMember.find({ user: req.user._id, status: 'active', permissions: 'view_event' }).select('event role permissions').lean();
   const memberEventIds = memberships.map((member) => member.event);
   const membershipByEvent = new Map(memberships.map((member) => [String(member.event), member]));
@@ -209,7 +172,7 @@ exports.create = asyncHandler(async (req, res) => {
       const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
       const [activePlannerCount, monthPlannerCount] = await Promise.all([
         Event.countDocuments({ owner: req.user._id, plannerCovered: true, status: { $ne: 'archived' } }),
-        Event.countDocuments({ owner: req.user._id, plannerCovered: true, plannerAssignedAt: { $gte: monthStart } })
+        Event.countDocuments({ owner: req.user._id, plannerAssignedAt: { $gte: monthStart } })
       ]);
       if (activePlannerCount < lim.activeEvents && monthPlannerCount < lim.newEventsPerMonth) {
         plannerCovered = true;
@@ -281,16 +244,8 @@ exports.publicGuestAccess = asyncHandler(async (req, res) => {
     error.statusCode = 404;
     throw error;
   }
-  const guest = await Guest.findOne({
-    event: event._id,
-    email: req.validated.body.email.toLowerCase().trim()
-  }).select('name email allowedCompanions status communicationStatus checkInCode qrCode tableName seatLabel companions invitationToken');
-  if (!guest) {
-    const error = new Error('Este correo no esta en la lista de invitados');
-    error.statusCode = 403;
-    throw error;
-  }
-  res.json({ guest: publicGuest(guest) });
+  const guest = await identifyExternalGuest(event, req.validated.body);
+  res.json({ guest: publicGuest(guest), guestSessionToken: signGuestSession(event, guest, req.params.portalSlug) });
 });
 
 exports.publicGuestByToken = asyncHandler(async (req, res) => {
@@ -323,7 +278,7 @@ exports.publicGuestByToken = asyncHandler(async (req, res) => {
   });
   guest.invitationOpenedAt = openedAt;
   guest.communicationStatus = newCommStatus;
-  res.json({ guest: publicGuest(guest) });
+  res.json({ guest: publicGuest(guest), guestSessionToken: signGuestSession(event, guest, req.params.portalSlug) });
 });
 
 function serializeAccessLinkSections(sections) {
@@ -478,7 +433,7 @@ exports.listMembers = asyncHandler(async (req, res) => {
 });
 
 exports.createMember = asyncHandler(async (req, res) => {
-  const event = await Event.findOne({ _id: req.params.eventId, owner: req.user._id }).select('_id owner title date plan planExpiresAt');
+  const event = await Event.findOne({ _id: req.params.eventId, owner: req.user._id }).select('_id owner title date plan planExpiresAt plannerCovered addons');
   if (!event) {
     const error = new Error('Evento no encontrado');
     error.statusCode = 404;
@@ -517,12 +472,12 @@ exports.createMember = asyncHandler(async (req, res) => {
       name: req.validated.body.name || user?.name,
       role: req.validated.body.role,
       permissions: req.validated.body.permissions || defaultPermissionsForRole(req.validated.body.role),
-      status: user ? 'active' : 'invited',
+      status: existingMember?.status === 'active' ? 'active' : 'invited',
       inviteTokenHash: invite.hash,
       inviteTokenExpiresAt: invite.expiresAt,
       invitedBy: req.user._id,
       invitedAt: new Date(),
-      ...(user ? { acceptedAt: new Date() } : {})
+      ...(existingMember?.status === 'active' ? { acceptedAt: new Date() } : {})
     },
     { upsert: true, new: true, setDefaultsOnInsert: true }
   );

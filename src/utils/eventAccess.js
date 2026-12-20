@@ -37,23 +37,6 @@ async function requireEventAccess({ eventId, user, permission = 'view_event', se
     permissions: permission
   });
 
-  if (!member && user.email) {
-    const invited = await EventMember.findOne({
-      event: event._id,
-      email: String(user.email).toLowerCase().trim(),
-      status: 'invited',
-      $or: [{ user: { $exists: false } }, { user: null }, { user: user._id }]
-    });
-    if (invited) {
-      invited.user = user._id;
-      invited.status = 'active';
-      invited.acceptedAt = invited.acceptedAt || new Date();
-      invited.inviteTokenHash = undefined;
-      invited.inviteTokenExpiresAt = undefined;
-      await invited.save();
-      if ((invited.permissions || []).includes(permission)) member = invited;
-    }
-  }
 
   if (!member) {
     const error = new Error('Evento no encontrado');

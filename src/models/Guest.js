@@ -45,7 +45,7 @@ guestSchema.pre('validate', function ensureCheckInCode(next) {
     if (!this.checkInCode) this.checkInCode = crypto.randomBytes(5).toString('hex').toUpperCase();
     if (!this.qrCode) this.qrCode = this.checkInCode;
     if (!this.invitationToken) this.invitationToken = crypto.randomBytes(16).toString('hex');
-    if (!this.accessPin) this.accessPin = String(Math.floor(1000 + Math.random() * 9000));
+    if (!this.accessPin) this.accessPin = String(crypto.randomInt(1000, 10000));
     if (!this.personalizedLinkGeneratedAt) this.personalizedLinkGeneratedAt = new Date();
   } else {
     if (this.isModified('checkInCode') && !this.checkInCode) this.checkInCode = crypto.randomBytes(5).toString('hex').toUpperCase();

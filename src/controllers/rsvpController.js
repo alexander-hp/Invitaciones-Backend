@@ -176,7 +176,12 @@ function buildRsvpData({ invitation, guest, payload, emailNormalized }) {
     companions,
     companionNames,
     attendingCount: isFinalAttendance ? 1 + companions : 0,
-    customAnswers: Array.isArray(payload.customAnswers) ? payload.customAnswers : [],
+    customAnswers: [
+      ...(payload.customAnswers || []),
+      ...['mealPreference', 'dietaryRestrictions', 'menuSelection']
+        .filter((key) => payload[key])
+        .map((key) => ({ key, value: payload[key] }))
+    ],
     message: payload.message,
     ...normalizePhone(payload)
   };
@@ -458,20 +463,9 @@ exports.submitPublicEvent = asyncHandler(async (req, res) => {
     throw error;
   }
 
-  const emailNormalized = normalizeEmail(payload.email);
-  let guest = null;
-  if (payload.guest) {
-    guest = await Guest.findOne({ _id: payload.guest, event: event._id });
-    if (!guest) {
-      const error = new Error('Invitado no pertenece a este evento');
-      error.statusCode = 400;
-      throw error;
-    }
-  } else if (emailNormalized) {
-    guest = await Guest.findOne({ event: event._id, email: emailNormalized });
-  }
-
-  if (!guest) {
+  const { guest } = await verifyGuestSessionForEvent(req, event, event.externalPortalSlug);
+  const emailNormalized = normalizeEmail(guest.email);
+  if (payload.guest && payload.guest !== String(guest._id)) {
     const error = new Error('Invitado no autorizado para este evento');
     error.statusCode = 403;
     throw error;
@@ -492,7 +486,7 @@ exports.submitPublicEvent = asyncHandler(async (req, res) => {
     event: event._id,
     guest: guest._id,
     name: guest.name || payload.name,
-    email: guest.email || payload.email,
+    email: guest.email,
     emailNormalized: guest.email ? normalizeEmail(guest.email) : emailNormalized,
     response: payload.response,
     companions: isFinalAttendance ? Number(payload.companions || companionNames.length || 0) : 0,

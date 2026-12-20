@@ -3,6 +3,7 @@ const Event = require('../models/Event');
 const asyncHandler = require('../utils/asyncHandler');
 const emailService = require('../services/emailService');
 const env = require('../config/env');
+const { getExtraPackageDefinition } = require('../config/plans');
 
 function serializeRequest(doc) {
   const obj = doc.toObject ? doc.toObject() : doc;
@@ -16,30 +17,31 @@ function serializeRequest(doc) {
 
 exports.create = asyncHandler(async (req, res) => {
   const body = req.validated.body;
-  let resolvedEventTitle = body.eventTitle;
+  const item = getExtraPackageDefinition(body.packageKey || 'service_concierge');
+  if (!item) return res.status(400).json({ message: 'Producto o servicio invalido' });
+  let resolvedEventTitle;
   let resolvedEventObjectId = undefined;
 
   if (body.eventId) {
     const ev = await Event.findOne({ _id: body.eventId, owner: req.user._id }).select('_id title');
     if (ev) {
       resolvedEventObjectId = ev._id;
-      resolvedEventTitle = resolvedEventTitle || ev.title;
-    }
+      resolvedEventTitle = ev.title;
+    } else return res.status(404).json({ message: 'Evento no encontrado' });
   }
 
   const created = await ServiceRequest.create({
     owner: req.user._id,
     event: resolvedEventObjectId,
-    packageKey: body.packageKey || 'service_concierge',
-    category: body.category || 'service',
-    itemName: body.itemName,
-    price: Number(body.price || 0),
+    packageKey: item.key,
+    category: item.category || 'service',
+    itemName: item.name,
+    price: Math.round(item.amount / 100),
     unit: body.unit,
-    stripePriceId: body.stripePriceId,
-    paymentStatus: body.paymentStatus || 'unpaid',
+    paymentStatus: 'unpaid',
     status: 'pending',
-    userName: body.userName || req.user.name || 'Usuario Velisse',
-    userEmail: body.userEmail || req.user.email || 'soporte@velisse.com',
+    userName: req.user.name || 'Usuario Velisse',
+    userEmail: req.user.email,
     eventId: body.eventId,
     eventTitle: resolvedEventTitle,
     notes: body.notes

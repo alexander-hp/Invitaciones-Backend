@@ -148,13 +148,14 @@ exports.uploadPublicEvent = asyncHandler(async (req, res) => {
 
   let guest = null;
   const email = req.body.email ? String(req.body.email).toLowerCase().trim() : '';
-  if (req.get('authorization')) {
+  if (req.get('authorization') || req.body.guest) {
     const session = await verifyGuestSession(req, req.params.portalSlug);
     guest = session.guest;
-  } else if (req.body.guest) {
-    guest = await Guest.findOne({ _id: req.body.guest, event: event._id }).select('_id name email phone group roles visibilityGroup');
-  } else if (email) {
-    guest = await Guest.findOne({ email, event: event._id }).select('_id name email phone group roles visibilityGroup');
+    if (req.body.guest && req.body.guest !== String(guest._id)) {
+      const error = new Error('Sesion no pertenece a este invitado');
+      error.statusCode = 403;
+      throw error;
+    }
   }
 
   const upload = await uploadAlbumFile(req.file, event.owner, event._id);

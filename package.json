@@ -19,6 +19,7 @@
         "migrate:commercial-plans": "node scripts/migrateCommercialPlans.js",
         "test:smtp": "node scripts/testSmtp.js",
         "test:stripe": "node scripts/testStripeCheckout.js",
+        "test:hardening": "node scripts/testProductionHardening.js",
         "test:whatsapp": "node scripts/testWhatsAppProviders.js",
         "test:whatsapp-pass": "node scripts/testWhatsAppPassMedia.js",
         "test:whatsapp-pass:live": "node scripts/testWhatsAppPassLive.js",

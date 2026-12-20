@@ -11,7 +11,8 @@ function signGuestSession(event, guest, portalSlug) {
     {
       event: String(event._id || event),
       guest: String(guest._id || guest),
-      portalSlug
+      portalSlug,
+      identityVersion: 2
     },
     env.jwtSecret,
     { expiresIn: GUEST_SESSION_EXPIRES_IN, audience: GUEST_SESSION_AUDIENCE }
@@ -58,6 +59,12 @@ async function verifyGuestSessionForEvent(req, event, scope) {
   if (payload.portalSlug !== scope || String(payload.event) !== String(event._id || event)) {
     const error = new Error('Sesion no pertenece a este portal');
     error.statusCode = 403;
+    throw error;
+  }
+
+  if (event.mode === 'external_dashboard' && scope === event.externalPortalSlug && payload.identityVersion !== 2) {
+    const error = new Error('Vuelve a identificarte con tu enlace personalizado o NIP');
+    error.statusCode = 401;
     throw error;
   }
 

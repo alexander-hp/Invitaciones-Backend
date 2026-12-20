@@ -229,7 +229,8 @@ const songRequestBody = z.object({
   status: z.enum(['pending', 'approved', 'played', 'rejected']).optional()
 }).strict().refine((body) => body.title || body.query || body.url || body.sourceUrl, 'Se requiere cancion, busqueda o link');
 const dedicationStatusBody = z.object({ status: z.enum(['pending', 'approved', 'rejected', 'hidden']) }).strict();
-const publicEmailBody = z.object({ email: z.string().email() }).strict();
+const { guestIdentityLimiter } = require('../utils/externalGuestIdentity');
+const publicEmailBody = z.object({ email: z.string().email(), pin: z.string().regex(/^\d{4}$/).optional() }).strict();
 const accessLinkSectionsBody = z.object({
   album: z.boolean().optional(),
   songs: z.boolean().optional(),
@@ -278,7 +279,7 @@ const memberUpdateBody = z.object({
 
 router.get('/public/:portalSlug', controller.publicByPortalSlug);
 router.get('/public/:portalSlug/album', albumController.publicEventApproved);
-router.post('/public/:portalSlug/guest-access', validate(z.object({ body: publicEmailBody })), controller.publicGuestAccess);
+router.post('/public/:portalSlug/guest-access', guestIdentityLimiter, validate(z.object({ body: publicEmailBody })), controller.publicGuestAccess);
 router.get('/public/:portalSlug/guest-token/:token', controller.publicGuestByToken);
 router.post('/public/:portalSlug/album', upload.single('file'), albumController.uploadPublicEvent);
 router.get('/member-invites/:token', controller.getMemberInvite);

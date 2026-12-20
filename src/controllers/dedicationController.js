@@ -59,13 +59,6 @@ async function getPublicExternalEvent(portalSlug) {
   return event;
 }
 
-async function findGuest(eventId, body) {
-  if (body.guest) return Guest.findOne({ _id: body.guest, event: eventId }).select('_id name email phone group roles visibilityGroup');
-  const email = normalizeEmail(body.email);
-  if (email) return Guest.findOne({ email, event: eventId }).select('_id name email phone group roles visibilityGroup');
-  return null;
-}
-
 exports.listExternalPublic = asyncHandler(async (req, res) => {
   const event = await getPublicExternalEvent(req.params.portalSlug);
   const dedications = await Dedication.find({ event: event._id, status: 'approved', visibility: 'public' })
@@ -80,11 +73,14 @@ exports.createExternalPublic = asyncHandler(async (req, res) => {
   const owner = await User.findById(event.owner).select('plan subscriptionPlan subscriptionStatus subscriptionCurrentPeriodEnd');
   assertEffectivePlanFeature(owner, event, 'dedications', 'El módulo de dedicatorias está disponible desde el plan Essential');
   let guest = null;
-  if (req.get('authorization')) {
+  if (req.get('authorization') || req.validated.body.guest) {
     const session = await verifyGuestSession(req, req.params.portalSlug);
     guest = session.guest;
-  } else {
-    guest = await findGuest(event._id, req.validated.body);
+    if (req.validated.body.guest && req.validated.body.guest !== String(guest._id)) {
+      const error = new Error('Sesion no pertenece a este invitado');
+      error.statusCode = 403;
+      throw error;
+    }
   }
   const status = initialModerationStatus({
     guest,

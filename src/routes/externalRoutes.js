@@ -2,13 +2,15 @@ const express = require('express');
 const multer = require('multer');
 const controller = require('../controllers/externalController');
 const { validate, z } = require('../utils/validate');
+const { guestIdentityLimiter } = require('../utils/externalGuestIdentity');
 
 const router = express.Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 8 * 1024 * 1024 } });
 
 const identifyBody = z.object({
   email: z.string().email().optional(),
-  phone: z.string().min(6).optional(),
+  phone: z.string().min(10).max(32).optional(),
+  pin: z.string().regex(/^\d{4}$/).optional(),
   token: z.string().min(16).optional()
 }).strict();
 
@@ -19,6 +21,9 @@ const rsvpBody = z.object({
   response: z.enum(['confirmed', 'declined', 'maybe']),
   companions: z.number().int().min(0).optional(),
   companionNames: z.array(z.string()).optional(),
+  mealPreference: z.string().max(200).optional(),
+  dietaryRestrictions: z.string().max(300).optional(),
+  menuSelection: z.string().max(200).optional(),
   customAnswers: z.array(z.object({
     key: z.string().min(1),
     label: z.string().optional(),
@@ -58,7 +63,7 @@ const dedicationBody = z.object({
 router.get('/:portalSlug/config', controller.config);
 router.get('/:portalSlug/assets', controller.assets);
 router.get('/:portalSlug/gifts', controller.gifts);
-router.post('/:portalSlug/guest/identify', validate(z.object({ body: identifyBody })), controller.identifyGuest);
+router.post('/:portalSlug/guest/identify', guestIdentityLimiter, validate(z.object({ body: identifyBody })), controller.identifyGuest);
 router.get('/:portalSlug/my-status', controller.myStatus);
 router.post('/:portalSlug/rsvp', validate(z.object({ body: rsvpBody })), controller.rsvp);
 router.get('/:portalSlug/album', controller.album);

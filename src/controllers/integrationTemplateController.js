@@ -88,8 +88,8 @@ ${moduleLines.join('\n')}
 
 FLUJO OBLIGATORIO
 1. Carga GET ${eventApi}/config y renderiza solamente las secciones y funciones habilitadas en la respuesta.
-2. Para acciones personalizadas del invitado, solicita email o teléfono y llama POST ${eventApi}/guest/identify.
-3. Guarda guestSessionToken durante la sesión y envíalo como Authorization: Bearer <guestSessionToken> en /my-status y en las operaciones que lo requieran.
+2. Para acciones personalizadas del invitado, llama POST ${eventApi}/guest/identify con { token } del enlace personalizado o con { email, pin } / { phone, pin }. El NIP de 4 dígitos pertenece al invitado, nunca lo inventes ni lo incluyas en código público.
+3. Guarda guestSessionToken durante la sesión y envíalo como Authorization: Bearer <guestSessionToken> en /my-status, /rsvp y las operaciones de álbum, canciones y dedicatorias que vinculen un invitado. No uses solo su ID o correo como autorización.
 4. Refresca /my-status periódicamente cuando muestres estados de RSVP, fotos, canciones o dedicatorias.
 5. Implementa estados visibles de carga, vacío, éxito, validación y error.
 6. Valida límites de acompañantes, tipos y tamaños de archivo antes de enviar.

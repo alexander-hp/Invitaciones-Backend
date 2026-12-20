@@ -1,7 +1,6 @@
 const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
-const EventMember = require('../models/EventMember');
 const env = require('../config/env');
 const emailService = require('../services/emailService');
 const asyncHandler = require('../utils/asyncHandler');
@@ -39,40 +38,15 @@ function normalizeAccountRole(role, accountType) {
   return normalizedAccountType || 'client';
 }
 
-async function activateInvitedEventMemberships(user) {
-  if (!user?.email) return;
-  await EventMember.updateMany(
-    {
-      email: String(user.email).toLowerCase().trim(),
-      status: 'invited',
-      $or: [{ user: { $exists: false } }, { user: null }, { user: user._id }]
-    },
-    {
-      $set: {
-        user: user._id,
-        status: 'active',
-        acceptedAt: new Date()
-      },
-      $unset: {
-        inviteTokenHash: '',
-        inviteTokenExpiresAt: ''
-      }
-    }
-  );
-}
 
 function hashResetToken(token) {
   return crypto.createHash('sha256').update(token).digest('hex');
 }
 
-function decodeJwtPayload(token) {
-  const parts = String(token || '').split('.');
-  if (parts.length < 2) return null;
-  try {
-    return JSON.parse(Buffer.from(parts[1].replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8'));
-  } catch {
-    return null;
-  }
+function invalidSocialToken() {
+  const error = new Error('Token del proveedor social invalido');
+  error.statusCode = 401;
+  return error;
 }
 
 async function fetchJson(url) {
@@ -88,7 +62,9 @@ async function fetchJson(url) {
 async function verifyGoogle({ idToken }) {
   if (!idToken) return null;
   const profile = await fetchJson(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`);
-  if (env.googleClientId && profile.aud !== env.googleClientId) {
+  if (!env.googleClientId || profile.aud !== env.googleClientId ||
+      !['accounts.google.com', 'https://accounts.google.com'].includes(profile.iss) ||
+      !profile.sub || !['true', true].includes(profile.email_verified)) {
     const error = new Error('Token Google no pertenece a esta aplicacion');
     error.statusCode = 401;
     throw error;
@@ -103,7 +79,13 @@ async function verifyGoogle({ idToken }) {
 
 async function verifyFacebook({ accessToken }) {
   if (!accessToken) return null;
+  if (!env.facebookAppId || !env.facebookAppSecret) throw invalidSocialToken();
+  const validation = await fetchJson(`https://graph.facebook.com/debug_token?input_token=${encodeURIComponent(accessToken)}&access_token=${encodeURIComponent(env.facebookAppId + '|' + env.facebookAppSecret)}`);
+  if (!validation.data?.is_valid || String(validation.data.app_id) !== env.facebookAppId || !validation.data.user_id) {
+    throw invalidSocialToken();
+  }
   const profile = await fetchJson(`https://graph.facebook.com/me?fields=id,name,email,picture&access_token=${encodeURIComponent(accessToken)}`);
+  if (String(profile.id) !== String(validation.data.user_id)) throw invalidSocialToken();
   return {
     providerUserId: profile.id,
     email: profile.email,
@@ -112,19 +94,21 @@ async function verifyFacebook({ accessToken }) {
   };
 }
 
-function verifyApple({ idToken }) {
+async function verifyApple({ idToken }) {
   if (!idToken) return null;
-  const profile = decodeJwtPayload(idToken);
-  if (!profile?.sub) return null;
-  if (profile.exp && Number(profile.exp) * 1000 < Date.now()) {
-    const error = new Error('Token Apple expirado');
-    error.statusCode = 401;
-    throw error;
-  }
-  if (env.appleClientId && profile.aud !== env.appleClientId) {
-    const error = new Error('Token Apple no pertenece a esta aplicacion');
-    error.statusCode = 401;
-    throw error;
+  const header = jwt.decode(idToken, { complete: true })?.header;
+  if (!env.appleClientId || header?.alg !== 'RS256' || !header.kid) throw invalidSocialToken();
+  let profile;
+  try {
+    const keys = await fetchJson('https://appleid.apple.com/auth/keys');
+    const key = keys.keys.find((candidate) => candidate.kid === header.kid && candidate.kty === 'RSA');
+    if (!key) throw invalidSocialToken();
+    profile = jwt.verify(idToken, crypto.createPublicKey({ key, format: 'jwk' }), {
+      algorithms: ['RS256'], issuer: 'https://appleid.apple.com', audience: env.appleClientId
+    });
+    if (!profile.sub || !Number.isFinite(profile.exp) || !['true', true].includes(profile.email_verified)) throw invalidSocialToken();
+  } catch {
+    throw invalidSocialToken();
   }
   return {
     providerUserId: profile.sub,
@@ -138,9 +122,9 @@ async function resolveSocialProfile({ provider, idToken, accessToken, profile })
   let verifiedProfile = null;
   if (provider === 'google') verifiedProfile = await verifyGoogle({ idToken });
   if (provider === 'facebook') verifiedProfile = await verifyFacebook({ accessToken });
-  if (provider === 'apple') verifiedProfile = verifyApple({ idToken });
+  if (provider === 'apple') verifiedProfile = await verifyApple({ idToken });
 
-  if (!verifiedProfile && env.allowUnverifiedSocialLogin && profile?.email) {
+  if (!verifiedProfile && !idToken && !accessToken && env.allowUnverifiedSocialLogin && profile?.email) {
     verifiedProfile = {
       providerUserId: profile.providerUserId || profile.email,
       email: profile.email,
@@ -167,8 +151,7 @@ async function findOrCreateSocialUser({ provider, socialProfile, role, accountTy
   const roleValue = normalizeAccountRole(role, accountType);
   const accountTypeValue = accountType || roleValue;
   let user = await User.findOne({
-    'socialAccounts.provider': provider,
-    'socialAccounts.providerUserId': socialProfile.providerUserId
+    socialAccounts: { $elemMatch: { provider, providerUserId: socialProfile.providerUserId } }
   });
 
   if (!user) {
@@ -223,7 +206,6 @@ exports.register = asyncHandler(async (req, res) => {
   const passwordHash = await User.hashPassword(password);
   const roleValue = normalizeAccountRole(role, accountType);
   const user = await User.create({ name, email, passwordHash, role: roleValue, accountType: accountType || roleValue, authProviders: ['password'] });
-  await activateInvitedEventMemberships(user);
   res.status(201).json({ token: signToken(user), user: sanitizeUser(user) });
 });
 
@@ -235,7 +217,6 @@ exports.login = asyncHandler(async (req, res) => {
     error.statusCode = 401;
     throw error;
   }
-  await activateInvitedEventMemberships(user);
   res.json({ token: signToken(user), user: sanitizeUser(user) });
 });
 
@@ -253,7 +234,6 @@ exports.socialLogin = asyncHandler(async (req, res) => {
 
   const socialProfile = await resolveSocialProfile({ provider, idToken, accessToken, profile });
   const user = await findOrCreateSocialUser({ provider, socialProfile, role, accountType });
-  await activateInvitedEventMemberships(user);
   res.json({ token: signToken(user), user: sanitizeUser(user) });
 });
 

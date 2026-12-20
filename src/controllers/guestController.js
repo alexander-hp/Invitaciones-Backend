@@ -187,7 +187,7 @@ async function ensureGuestSecrets(guest) {
     changed = true;
   }
   if (!guest.accessPin) {
-    guest.accessPin = String(Math.floor(1000 + Math.random() * 9000));
+    guest.accessPin = String(crypto.randomInt(1000, 10000));
     changed = true;
   }
   if (!guest.checkInCode) {

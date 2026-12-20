@@ -10,16 +10,13 @@ const albumController = require('./albumController');
 const dedicationController = require('./dedicationController');
 const env = require('../config/env');
 const { signGuestSession, verifyGuestSession } = require('../utils/guestSession');
+const { identifyExternalGuest } = require('../utils/externalGuestIdentity');
 const { initialModerationStatus } = require('../utils/moderation');
 const { deriveSongPriority } = require('../utils/songQueue');
 const { logEventActivity } = require('../services/eventLogService');
 
 function normalizeEmail(email) {
   return email ? String(email).toLowerCase().trim() : '';
-}
-
-function normalizePhone(phone) {
-  return phone ? String(phone).replace(/\D/g, '') : '';
 }
 
 function publicGuest(guest) {
@@ -291,24 +288,7 @@ exports.assets = asyncHandler(async (req, res) => {
 
 exports.identifyGuest = asyncHandler(async (req, res) => {
   const event = await getPublicEvent(req.params.portalSlug);
-  const email = normalizeEmail(req.validated.body.email);
-  const phone = normalizePhone(req.validated.body.phone);
-  const token = String(req.validated.body.token || '').trim();
-  const query = { event: event._id };
-  if (token) query.invitationToken = token;
-  else if (email) query.email = email;
-  else if (phone) query.phone = { $regex: `${phone}$` };
-  else {
-    const error = new Error('Identificacion requiere email, telefono o token');
-    error.statusCode = 400;
-    throw error;
-  }
-  const guest = await Guest.findOne(query);
-  if (!guest) {
-    const error = new Error('Invitado no encontrado');
-    error.statusCode = 404;
-    throw error;
-  }
+  const guest = await identifyExternalGuest(event, req.validated.body);
   guest.invitationOpenedAt = guest.invitationOpenedAt || new Date();
   if (guest.communicationStatus === 'sent') guest.communicationStatus = 'opened';
   await guest.save();
@@ -337,8 +317,13 @@ exports.myStatus = asyncHandler(async (req, res) => {
 
 exports.rsvp = asyncHandler(async (req, res) => {
   const event = await getPublicEvent(req.params.portalSlug);
-  const guest = await Guest.findOne({ _id: req.validated.body.guest, event: event._id });
-  if (!guest) {
+  if (event.externalPortalSettings?.rsvpEnabled === false) {
+    const error = new Error('RSVP no disponible');
+    error.statusCode = 404;
+    throw error;
+  }
+  const { guest } = await verifyGuestSession(req, req.params.portalSlug);
+  if (String(guest._id) !== req.validated.body.guest) {
     const error = new Error('Invitado no pertenece a este evento');
     error.statusCode = 403;
     throw error;
@@ -360,7 +345,12 @@ exports.rsvp = asyncHandler(async (req, res) => {
     companions,
     companionNames,
     attendingCount: req.validated.body.response === 'confirmed' ? 1 + companions : 0,
-    customAnswers: req.validated.body.customAnswers || [],
+    customAnswers: [
+      ...(req.validated.body.customAnswers || []),
+      ...['mealPreference', 'dietaryRestrictions', 'menuSelection']
+        .filter((key) => req.validated.body[key])
+        .map((key) => ({ key, value: req.validated.body[key] }))
+    ],
     message: req.validated.body.message
   };
   const rsvp = await Rsvp.findOneAndUpdate(
@@ -382,7 +372,14 @@ exports.songRequest = asyncHandler(async (req, res) => {
     throw error;
   }
   let guest = null;
-  if (req.validated.body.guest) guest = await Guest.findOne({ _id: req.validated.body.guest, event: event._id });
+  if (req.validated.body.guest || req.get('authorization')) {
+    ({ guest } = await verifyGuestSession(req, req.params.portalSlug));
+    if (req.validated.body.guest && req.validated.body.guest !== String(guest._id)) {
+      const error = new Error('Sesion no pertenece a este invitado');
+      error.statusCode = 403;
+      throw error;
+    }
+  }
   const max = event.externalContent?.songRequestSettings?.maxRequestsPerGuest || 3;
   if (guest) {
     const existing = await SongRequest.countDocuments({ event: event._id, guest: guest._id });

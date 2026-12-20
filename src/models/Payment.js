@@ -46,6 +46,7 @@ const paymentSchema = new mongoose.Schema({
   stripeSubscriptionId: String,
   status: { type: String, enum: ['pending', 'paid', 'failed', 'refunded'], default: 'pending' },
   paidAt: Date,
+  activationStartedAt: Date,
   expiresAt: Date,
   amount: Number,
   currency: { type: String, default: 'mxn' }
