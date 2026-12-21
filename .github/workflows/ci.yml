@@ -28,7 +28,9 @@ jobs:
       - run: npm run check
       - run: npm audit --omit=dev --audit-level=high
       - run: npm run test:stripe-config
+      - run: npm run test:release-config
       - run: npm run test:rsvp-migration
       - run: npm run test:hardening
       - run: npm run test:visual-persistence
       - run: npm run test:whatsapp
+      - run: npm run test:integration-guide

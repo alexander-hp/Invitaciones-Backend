@@ -72,13 +72,13 @@ En PowerShell, si `stripe` falla por ExecutionPolicy, usa `cmd.exe /c stripe ...
 Validar sesion CLI:
 
 ```bash
-cmd.exe /c stripe whoami
+cmd.exe /c stripe whoami --project-name velisse-sandbox
 ```
 
 Escuchar webhooks locales:
 
 ```bash
-cmd.exe /c stripe listen --forward-to localhost:4000/webhook
+cmd.exe /c stripe listen --project-name velisse-sandbox --forward-to localhost:4000/webhook
 ```
 
 El secret que imprime `stripe listen` debe coincidir con `STRIPE_WEBHOOK_SECRET`.
@@ -90,6 +90,34 @@ npm run test:stripe
 ```
 
 Requisitos: Mongo local activo, backend corriendo en `http://localhost:4000`, `STRIPE_SECRET_KEY=sk_test_...` y `STRIPE_WEBHOOK_SECRET=whsec_...`.
+
+Portal de facturacion: `npm run configure:stripe:test-portal` crea o recupera
+una configuracion en Velisse Test (no Live). Configura el ID devuelto en
+`STRIPE_BILLING_PORTAL_CONFIGURATION_ID` y reinicia el backend. El portal
+permite consultar facturas, cambiar tarjeta y cancelar al fin del periodo;
+no permite cambiar de plan. La configuracion se valida en cada apertura.
+
+## Verificacion antes de desplegar
+
+- `npm run audit:release -- --staging`: valida la configuracion del entorno
+  de staging (Stripe Test); `npm run audit:release` exige Stripe Live.
+  No imprime secretos ni modifica servicios.
+- `npm run audit:stripe`: consulta cuenta, catalogo, portal y webhook HTTPS.
+  Un listener CLI local no sustituye un endpoint registrado de staging/prod.
+- `npm run test:hardening` y `npm run test:visual-persistence`: regresiones
+  con Mongo temporal. No ejecutar simulaciones con datos de produccion.
+- Configura `OPENWA_WEBHOOK_SECRET` y envia el mismo valor como encabezado
+  `X-Webhook-Token` en callbacks OpenWA. Meta requiere `WHATSAPP_APP_SECRET`
+  para validar sus firmas. Sin estos secretos, los callbacks de produccion
+  se rechazan; no afectan al envio manual de WhatsApp.
+- En produccion, los registros HTTP JSON incluyen `requestId`, metodo,
+  patron de ruta, estado y duracion; no incluyen query strings ni tokens.
+  Configura alertas de 5xx, p95/p99, /ready y memoria en el proveedor de logs.
+  Conserva `X-Request-Id` para diagnosticar errores.
+
+Estas auditorias no reemplazan pruebas de restauracion de respaldos, entrega
+real de correo/WhatsApp, OAuth, acceso y borrado de archivos de staging,
+pruebas de carga sostenida ni una prueba de rollback del despliegue.
 
 Migrar eventos/usuarios legacy:
 

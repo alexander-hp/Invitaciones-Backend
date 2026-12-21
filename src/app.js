@@ -4,6 +4,7 @@ const helmet = require('helmet');
 const morgan = require('morgan');
 const rateLimit = require('express-rate-limit');
 const mongoose = require('mongoose');
+const { randomUUID } = require('node:crypto');
 const env = require('./config/env');
 const routes = require('./routes');
 const { notFound, errorHandler } = require('./middleware/error');
@@ -11,6 +12,27 @@ const paymentController = require('./controllers/paymentController')
 
 const app = express();
 if (env.trustedProxies.length) app.set('trust proxy', env.trustedProxies);
+
+app.use((req, res, next) => {
+  req.requestId = randomUUID();
+  res.setHeader('X-Request-Id', req.requestId);
+  next();
+});
+
+// Match route patterns after routing, never log URLs containing access or reset tokens.
+morgan.token('route-pattern', req => req.route ? req.baseUrl + req.route.path : 'unmatched');
+app.use(morgan((tokens, req, res) => env.nodeEnv === 'production'
+  ? JSON.stringify({
+    type: 'http_request',
+    requestId: req.requestId,
+    method: req.method,
+    route: tokens['route-pattern'](req, res),
+    status: Number(tokens.status(req, res)) || 0,
+    durationMs: Number(tokens['total-time'](req, res)) || 0
+  })
+  : morgan.dev(tokens, req, res), {
+  skip: req => env.nodeEnv !== 'production' && req.originalUrl.startsWith('/api/guests/whatsapp-pass/')
+}));
 
 app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
 app.use((req, res, next) => {
@@ -64,9 +86,6 @@ app.use(express.json({
   }
 }));
 app.use(express.urlencoded({ extended: true }));
-app.use(morgan(env.nodeEnv === 'production' ? 'combined' : 'dev', {
-  skip: (req) => req.originalUrl.startsWith('/api/guests/whatsapp-pass/')
-}));
 
 const fs = require('fs');
 const path = require('path');
@@ -98,6 +117,8 @@ app.post('/api/qa-checklist', express.text({ type: '*/*' }), (req, res) => {
 
 const http = require('http');
 app.all('/api/media/*', (req, res) => {
+  // This proxy is only for local MinIO development. Production uses configured S3/CDN URLs.
+  if (env.nodeEnv === 'production') return res.sendStatus(404);
   if (req.method === 'OPTIONS') {
     return res.status(204).end();
   }

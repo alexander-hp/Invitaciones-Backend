@@ -1,10 +1,12 @@
+const env = require('../config/env');
+
 function notFound(req, _res, next) {
-  const error = new Error(`Ruta no encontrada: ${req.originalUrl}`);
+  const error = new Error(env.nodeEnv === 'production' ? 'Ruta no encontrada' : `Ruta no encontrada: ${req.originalUrl}`);
   error.statusCode = 404;
   next(error);
 }
 
-function errorHandler(error, _req, res, _next) {
+function errorHandler(error, req, res, _next) {
   let statusCode = error.statusCode;
   if (!statusCode && ['JsonWebTokenError', 'TokenExpiredError', 'NotBeforeError'].includes(error.name)) {
     return res.status(401).json({ message: 'Sesion invalida o vencida' });
@@ -13,7 +15,11 @@ function errorHandler(error, _req, res, _next) {
     statusCode = 400;
   }
   statusCode = statusCode || 500;
-  if (statusCode === 400 && error.details) {
+  if (env.nodeEnv === 'production' && statusCode >= 500) {
+    console.error(JSON.stringify({ type: 'request_error', requestId: req.requestId, status: statusCode }));
+    return res.status(statusCode).json({ message: 'No se pudo completar la solicitud.', requestId: req.requestId });
+  }
+  if (env.nodeEnv !== 'production' && statusCode === 400 && error.details) {
     console.error('Validation Error Details:', JSON.stringify(error.details, null, 2));
   }
   let message = error.message || 'Error interno';

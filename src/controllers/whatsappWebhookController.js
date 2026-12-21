@@ -54,6 +54,7 @@ exports.receiveMeta = asyncHandler(async (req, res) => {
 });
 
 exports.receiveOpenWa = asyncHandler(async (req, res) => {
+  if (!whatsappService.verifyOpenWaWebhook(req)) return res.sendStatus(401);
   const messageId = req.body?.messageId || req.body?.id || req.body?.data?.id;
   const status = req.body?.status || req.body?.event || req.body?.data?.status || 'sent';
   const log = await whatsappService.updateMessageStatus({

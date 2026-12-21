@@ -501,12 +501,21 @@ async function updateMessageStatus({ provider, messageId, status, payload }) {
 }
 
 function verifyMetaSignature(req) {
-  if (!env.whatsappAppSecret) return true;
+  if (!env.whatsappAppSecret) return env.nodeEnv !== 'production';
   const signature = req.get('x-hub-signature-256');
   if (!signature || !req.rawBody) return false;
   const expected = `sha256=${crypto.createHmac('sha256', env.whatsappAppSecret).update(req.rawBody).digest('hex')}`;
-  if (signature.length !== expected.length) return false;
+  if (!/^sha256=[a-f0-9]{64}$/.test(signature)) return false;
   return crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(expected));
+}
+
+function verifyOpenWaWebhook(req) {
+  if (!env.openWaWebhookSecret) return env.nodeEnv !== 'production';
+  const supplied = req.get('X-Webhook-Token');
+  if (!supplied) return false;
+  const actual = Buffer.from(supplied);
+  const expected = Buffer.from(env.openWaWebhookSecret);
+  return actual.length === expected.length && crypto.timingSafeEqual(actual, expected);
 }
 
 module.exports = {
@@ -524,5 +533,6 @@ module.exports = {
   getOpenWaSessionStatus,
   sendMessage,
   updateMessageStatus,
-  verifyMetaSignature
+  verifyMetaSignature,
+  verifyOpenWaWebhook
 };

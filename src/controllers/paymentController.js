@@ -25,9 +25,10 @@ const {
 const asyncHandler = require('../utils/asyncHandler');
 const { requireEventAccess } = require('../utils/eventAccess');
 const { assertStripeAccount, priceIdForPlan, priceMatchesPlan, canonicalPlans } = require('../config/stripeCatalog');
-const { getPlannerUsage: getPlannerUsageForUser, assignPlannerSlot } = require('../services/plannerSlots');
+const { getPlannerUsage: getPlannerUsageForUser, assignPlannerSlot, withPlannerSlotLock } = require('../services/plannerSlots');
+const { isSafePortalConfiguration } = require('../config/stripePortal');
 
-const stripe = env.stripeSecretKey ? new Stripe(env.stripeSecretKey) : null;
+const stripe = env.stripeSecretKey ? new Stripe(env.stripeSecretKey, { timeout: 15000, maxNetworkRetries: 1 }) : null;
 
 function groupedPlans() {
   const plans = canonicalPlans();
@@ -248,8 +249,15 @@ exports.billingPortal = asyncHandler(async (req, res) => {
     return res.status(409).json({ message: 'No hay una suscripcion de Stripe vinculada a tu cuenta.' });
   }
   await assertStripeAccount(stripe);
+  const configurationId = env.stripeBillingPortalConfigurationId;
+  if (!configurationId) return res.status(503).json({ message: 'El portal de facturacion aun no esta configurado.' });
+  const configuration = await stripe.billingPortal.configurations.retrieve(configurationId);
+  if (!isSafePortalConfiguration(configuration, env.stripeMode === 'live')) {
+    return res.status(503).json({ message: 'La configuracion del portal de facturacion no es compatible.' });
+  }
   const session = await stripe.billingPortal.sessions.create({
     customer: req.user.stripeCustomerId,
+    configuration: configurationId,
     return_url: `${env.clientUrl}/new/plan`
   });
   res.json({ url: session.url });
@@ -335,7 +343,7 @@ exports.status = asyncHandler(async (req, res) => {
     subscriptionActive,
     subscriptionCurrentPeriodEnd: accountUser.subscriptionCurrentPeriodEnd,
     subscriptionCancelAtPeriodEnd: Boolean(accountUser.subscriptionCancelAtPeriodEnd),
-    billingPortalAvailable: Boolean(stripe && !event && accountUser.stripeCustomerId && accountUser.stripeSubscriptionId),
+    billingPortalAvailable: Boolean(stripe && env.stripeBillingPortalConfigurationId && !event && accountUser.stripeCustomerId && accountUser.stripeSubscriptionId),
     plannerUsage,
     eventPlan: event ? normalizePlan(event.plan) : undefined,
     eventPlanDefinition: event ? getEffectivePlanDefinition(ownerPlanUser, event) : undefined,
@@ -365,8 +373,8 @@ exports.updatePlannerSlot = asyncHandler(async (req, res) => {
   });
 });
 
-exports.createCheckout = asyncHandler(async (req, res) => {
-  const payload = req.validated.body;
+async function createCheckout(req, res) {
+  const payload = { ...req.validated.body };
   const isExtraKey = Boolean(EXTRA_PACKAGE_DEFINITIONS[payload.package]);
   const planKey = isExtraKey ? payload.package : resolveRequestedPlan(payload);
   const selected = getCheckoutItemDefinition(planKey);
@@ -377,6 +385,10 @@ exports.createCheckout = asyncHandler(async (req, res) => {
   }
 
   const isStandaloneProduct = ['external_dashboard_12m', 'product_album_basic', 'product_album_large'].includes(selected.key);
+  if (selected.billingType === 'subscription') {
+    delete payload.event;
+    delete payload.invitation;
+  }
   const event = await eventForCheckout({ payload, owner: req.user._id });
   if (isStandaloneProduct && event && event.mode !== (selected.key === 'external_dashboard_12m' ? 'external_dashboard' : 'standalone_album')) {
     return res.status(400).json({ message: 'Selecciona un espacio compatible con este producto.' });
@@ -415,6 +427,7 @@ exports.createCheckout = asyncHandler(async (req, res) => {
 
   const resolvedPriceId = priceIdForPlan(selected);
   const checkoutMode = selected.billingType === 'subscription' ? 'subscription' : 'payment';
+  let recoverablePayment;
   if (stripe) {
     await assertStripeAccount(stripe);
     if ((env.nodeEnv === 'production' || env.stripeExpectedAccountId) && (!resolvedPriceId || !env.stripeWebhookSecret)) {
@@ -422,19 +435,25 @@ exports.createCheckout = asyncHandler(async (req, res) => {
     }
   }
   if (stripe && checkoutMode === 'subscription') {
-    const pending = await Payment.findOne({ owner: req.user._id, billingType: 'subscription', status: 'pending',
-      stripeSessionId: { $exists: true, $ne: '' } }).sort('-createdAt');
+    const pending = await Payment.findOne({ owner: req.user._id, billingType: 'subscription', status: 'pending' }).sort('-createdAt');
     if (pending) {
-      const session = await stripe.checkout.sessions.retrieve(pending.stripeSessionId);
-      if (session.status === 'open' && session.url) {
-        if (pending.package === selected.key) return res.json({ checkoutUrl: session.url, sessionId: session.id, payment: pending });
-        await stripe.checkout.sessions.expire(session.id);
-        await Payment.updateOne({ _id: pending._id, status: 'pending' }, { status: 'failed' });
-      } else if (session.status === 'complete') {
-        await fulfillCheckout(pending, session, `session_${session.id}`);
-        return res.status(409).json({ message: 'Hay una suscripcion en proceso. Actualiza tu estado de pagos antes de continuar.' });
+      if (!pending.stripeSessionId) {
+        if (pending.package !== selected.key || Date.now() - pending.createdAt.getTime() > 23 * 60 * 60 * 1000) {
+          return res.status(409).json({ message: 'Completa o reintenta la compra de suscripcion anterior antes de cambiar de plan.' });
+        }
+        recoverablePayment = pending;
       } else {
-        await Payment.updateOne({ _id: pending._id, status: 'pending' }, { status: 'failed' });
+        const session = await stripe.checkout.sessions.retrieve(pending.stripeSessionId);
+        if (session.status === 'open' && session.url) {
+          if (pending.package === selected.key) return res.json({ checkoutUrl: session.url, sessionId: session.id, payment: pending });
+          await stripe.checkout.sessions.expire(session.id);
+          await Payment.updateOne({ _id: pending._id, status: 'pending' }, { status: 'failed' });
+        } else if (session.status === 'complete') {
+          await fulfillCheckout(pending, session, `session_${session.id}`);
+          return res.status(409).json({ message: 'Hay una suscripcion en proceso. Actualiza tu estado de pagos antes de continuar.' });
+        } else {
+          await Payment.updateOne({ _id: pending._id, status: 'pending' }, { status: 'failed' });
+        }
       }
     }
   }
@@ -447,7 +466,7 @@ exports.createCheckout = asyncHandler(async (req, res) => {
     }
   }
 
-  const payment = await Payment.create({
+  const payment = recoverablePayment || await Payment.create({
     owner: req.user._id,
     event: event ? event._id : undefined,
     invitation: payload.invitation,
@@ -511,11 +530,22 @@ exports.createCheckout = asyncHandler(async (req, res) => {
     sessionPayload.subscription_data = { metadata };
   }
 
-  const session = await stripe.checkout.sessions.create(sessionPayload);
+  const session = await stripe.checkout.sessions.create(sessionPayload, { idempotencyKey: 'velisse-checkout-' + payment._id });
   payment.stripeSessionId = session.id;
   payment.stripeCustomerId = session.customer || req.user.stripeCustomerId;
   await payment.save();
   res.json({ checkoutUrl: session.url, sessionId: session.id, payment });
+}
+
+exports.createCheckout = asyncHandler(async (req, res) => {
+  const selected = getCheckoutItemDefinition(resolveRequestedPlan(req.validated.body));
+  if (stripe && selected?.billingType === 'subscription') {
+    return withPlannerSlotLock(req.user._id, async freshUser => {
+      req.user = freshUser;
+      return createCheckout(req, res);
+    }, 180000);
+  }
+  return createCheckout(req, res);
 });
 
 exports.confirmSession = asyncHandler(async (req, res) => {
@@ -680,6 +710,9 @@ exports.webhook = asyncHandler(async (req, res) => {
     event = stripe.webhooks.constructEvent(req.body, signature, env.stripeWebhookSecret);
   } catch {
     return res.status(400).json({ message: 'Firma Stripe invalida' });
+  }
+  if (env.stripeMode && event.livemode !== (env.stripeMode === 'live')) {
+    return res.status(400).json({ message: 'Evento Stripe de otro entorno' });
   }
   await assertStripeAccount(stripe);
   console.log('Stripe event:', event.type);

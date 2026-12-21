@@ -111,7 +111,6 @@ exports.promotionOptions = asyncHandler(async (req, res) => {
 });
 
 exports.create = asyncHandler(async (req, res) => {
-  console.log(`[SongRequestController:create] Recibiendo petición de canción para eventId=${req.params.eventId}`, req.body);
   const event = await findEventWithSongAccess(req.params.eventId, req.user, true);
 
   const songData = normalizeSongLookup(req.validated?.body || req.body);
@@ -159,7 +158,6 @@ exports.create = asyncHandler(async (req, res) => {
 });
 
 exports.update = asyncHandler(async (req, res) => {
-  console.log(`[SongRequestController:update] Actualizando canción requestId=${req.params.songRequestId} en eventId=${req.params.eventId}`, req.body);
   const event = await findEventWithSongAccess(req.params.eventId, req.user, true);
   const update = {};
   if (req.validated.body.status) {

@@ -66,7 +66,8 @@ async function triggerWebhook(messageId, status) {
     const response = await fetch(backendWebhookUrl, {
       method: 'POST',
       headers: {
-        'Content-Type': 'application/json'
+        'Content-Type': 'application/json',
+        ...(process.env.OPENWA_WEBHOOK_SECRET ? { 'X-Webhook-Token': process.env.OPENWA_WEBHOOK_SECRET } : {})
       },
       body: JSON.stringify(payload)
     });

@@ -22,14 +22,14 @@ function error(message, statusCode) {
 }
 
 // Serialize both event creation and explicit slot assignment across API processes.
-async function withPlannerSlotLock(userId, action) {
+async function withPlannerSlotLock(userId, action, leaseMs = 60000) {
   const token = crypto.randomUUID();
   let user;
   for (let attempt = 0; attempt < 50 && !user; attempt++) {
     user = await User.findOneAndUpdate({
       _id: userId,
       $or: [{ plannerSlotLockUntil: { $exists: false } }, { plannerSlotLockUntil: { $lte: new Date() } }]
-    }, { plannerSlotLockToken: token, plannerSlotLockUntil: new Date(Date.now() + 60000) }, { new: true });
+    }, { plannerSlotLockToken: token, plannerSlotLockUntil: new Date(Date.now() + leaseMs) }, { returnDocument: 'after' });
     if (!user) await new Promise(resolve => setTimeout(resolve, 40));
   }
   if (!user) throw error('Hay otra asignacion de cupos en proceso. Intenta de nuevo.', 409);

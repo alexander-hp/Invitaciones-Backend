@@ -13,6 +13,7 @@ process.env.STRIPE_EXPECTED_ACCOUNT_ID = '';
 process.env.STRIPE_MODE = '';
 const env = require('../src/config/env');
 const { assertStripeAccount, keyMode, checkoutItems, priceMatchesPlan } = require('../src/config/stripeCatalog');
+const { isSafePortalConfiguration } = require('../src/config/stripePortal');
 const { getCheckoutItemDefinition, getEffectivePlanLimits, planExpiresAt } = require('../src/config/plans');
 const Event = require('../src/models/Event');
 const Guest = require('../src/models/Guest');
@@ -35,26 +36,44 @@ S3Client.prototype.send = async function(command) {
 const sessions = new Map();
 const subscriptions = new Map();
 let checkoutPayload;
+let portalPayload;
+let simulateLostCheckoutResponse = false;
+const checkoutIdempotency = new Map();
+const portalConfig = { id: 'bpc_test_velisse', active: true, livemode: false, features: {
+  invoice_history: { enabled: true }, payment_method_update: { enabled: true },
+  subscription_cancel: { enabled: true, mode: 'at_period_end', proration_behavior: 'none' },
+  subscription_update: { enabled: false }
+} };
 const stripeModule = require.resolve('stripe');
 require('stripe');
 require.cache[stripeModule].exports = class {
   constructor() {
     this.checkout = { sessions: {
-      create: async (payload) => {
+      create: async (payload, options) => {
+        if (checkoutIdempotency.has(options.idempotencyKey)) return checkoutIdempotency.get(options.idempotencyKey);
         checkoutPayload = payload;
         const session = {
           id: 'cs_test_' + crypto.randomUUID(), url: 'https://example.com/checkout',
           metadata: payload.metadata, mode: payload.mode, currency: 'mxn',
           amount_total: getCheckoutItemDefinition(payload.metadata.package).amount,
-          status: 'complete', payment_status: 'unpaid'
+          status: payload.mode === 'subscription' ? 'open' : 'complete', payment_status: 'unpaid'
         };
         sessions.set(session.id, session);
+        checkoutIdempotency.set(options.idempotencyKey, session);
+        if (simulateLostCheckoutResponse) {
+          simulateLostCheckoutResponse = false;
+          throw new Error('Simulated lost response');
+        }
         return session;
       },
       retrieve: async (id) => sessions.get(id)
     } };
     this.prices = { retrieve: async () => { throw new Error('Client price must not be retrieved'); } };
     this.subscriptions = { retrieve: async (id) => subscriptions.get(id) };
+    this.billingPortal = {
+      configurations: { retrieve: async () => portalConfig },
+      sessions: { create: async payload => { portalPayload = payload; return { url: 'https://billing.stripe.com/test' }; } }
+    };
     this.webhooks = { constructEvent: (body, signature) => {
       if (signature !== 'test-valid') throw new Error('Bad signature');
       return JSON.parse(body.toString());
@@ -112,11 +131,54 @@ async function main() {
   await request('/api/auth/me', 'GET', null, jwt.sign({ sub: 'test' }, env.jwtSecret, { expiresIn: -1 }), 401);
   const previousNodeEnv = env.nodeEnv;
   env.nodeEnv = 'production';
+  const write = process.stdout.write;
+  const captured = [];
   try {
+    process.stdout.write = function(chunk, ...args) {
+      captured.push(String(chunk));
+      return write.call(this, chunk, ...args);
+    };
+    const invalidUrl = await fetch(base + '/api/not-present?token=never-log-this');
+    assert.equal(invalidUrl.status, 404);
+    assert.match(invalidUrl.headers.get('X-Request-Id'), /^[a-f0-9-]{36}$/);
+    assert(!(await invalidUrl.text()).includes('never-log-this'));
+    assert.equal((await fetch(base + '/api/media/private-bucket/file')).status, 404);
+    const previousMode = env.stripeMode;
+    env.stripeMode = 'test';
+    try {
+      await request('/webhook', 'POST', { livemode: true, type: 'checkout.session.completed' },
+        null, 400, { 'stripe-signature': 'test-valid' });
+    } finally { env.stripeMode = previousMode; }
+    const previousMetaSecret = env.whatsappAppSecret;
+    const previousOpenWaSecret = env.openWaWebhookSecret;
+    try {
+      env.whatsappAppSecret = '';
+      env.openWaWebhookSecret = '';
+      for (const provider of ['meta', 'openwa']) {
+        assert.equal((await fetch(base + '/api/webhooks/whatsapp/' + provider,
+          { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).status, 401);
+      }
+      env.whatsappAppSecret = 'meta-fixture';
+      env.openWaWebhookSecret = 'openwa-fixture';
+      const sign = 'sha256=' + crypto.createHmac('sha256', env.whatsappAppSecret).update('{}').digest('hex');
+      for (const [provider, headers] of [
+        ['meta', { 'x-hub-signature-256': sign }],
+        ['openwa', { 'X-Webhook-Token': env.openWaWebhookSecret }]
+      ]) {
+        assert.equal((await fetch(base + '/api/webhooks/whatsapp/' + provider,
+          { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: '{}' })).status, 200);
+      }
+    } finally {
+      env.whatsappAppSecret = previousMetaSecret;
+      env.openWaWebhookSecret = previousOpenWaSecret;
+    }
     for (let i = 0; i < 30; i++) await request('/api/auth/login', 'POST', { email: 'missing@example.test', password: 'test' }, null, 401);
     await request('/api/auth/login', 'POST', { email: 'missing@example.test', password: 'test' }, null, 429);
     await request('/ready');
+    assert(captured.some(line => line.includes('"type":"http_request"')));
+    assert(!captured.some(line => line.includes('never-log-this')));
   } finally {
+    process.stdout.write = write;
     env.nodeEnv = previousNodeEnv;
   }
   const owner = await User.create({ name: 'Owner', email: 'owner@example.test' });
@@ -199,7 +261,18 @@ async function main() {
   assert.equal(service.request.price, getCheckoutItemDefinition('service_assistance').amount / 100);
   console.log('Service request price and payment status: OK');
 
-  const planner = await request('/api/payments/checkout', 'POST', { package: 'planner_studio_monthly' }, auth);
+  simulateLostCheckoutResponse = true;
+  await request('/api/payments/checkout', 'POST', { package: 'planner_studio_monthly', event: event.id }, auth, 500);
+  const incomplete = await Payment.findOne({ owner: owner.id, billingType: 'subscription' });
+  assert(incomplete && !incomplete.stripeSessionId);
+  assert(!incomplete.event);
+  await request('/api/payments/checkout', 'POST', { package: 'planner_pro_monthly' }, auth, 409);
+  const plannerCheckouts = await Promise.all(Array.from({ length: 4 }, () =>
+    request('/api/payments/checkout', 'POST', { package: 'planner_studio_monthly' }, auth)));
+  const planner = plannerCheckouts[0];
+  assert(plannerCheckouts.every(result => result.sessionId === planner.sessionId));
+  assert.equal(await Payment.countDocuments({ owner: owner.id, billingType: 'subscription' }), 1);
+  assert.equal(planner.sessionId, checkoutIdempotency.get('velisse-checkout-' + incomplete.id).id);
   const plannerSession = sessions.get(planner.sessionId);
   plannerSession.subscription = 'sub_test_planner';
   const sub = { id: plannerSession.subscription, status: 'active', customer: 'cus_test',
@@ -208,9 +281,27 @@ async function main() {
   assert.equal(checkoutPayload.mode, 'subscription');
   assert.equal(checkoutPayload.line_items[0].price_data.recurring.interval, 'month');
   assert.equal((await request('/api/payments/confirm-session', 'POST', { sessionId: plannerSession.id }, auth)).confirmed, false);
+  plannerSession.status = 'complete';
+  plannerSession.customer = sub.customer;
   plannerSession.payment_status = 'paid';
   assert.equal((await request('/api/payments/confirm-session', 'POST', { sessionId: plannerSession.id }, auth)).confirmed, true);
   assert.equal((await User.findById(owner.id)).subscriptionStatus, 'active');
+  const previousPortalConfig = env.stripeBillingPortalConfigurationId;
+  env.stripeBillingPortalConfigurationId = '';
+  await request('/api/payments/billing-portal', 'POST', {}, auth, 503);
+  env.stripeBillingPortalConfigurationId = portalConfig.id;
+  await request('/api/payments/billing-portal', 'POST', {}, null, 401);
+  assert(isSafePortalConfiguration(portalConfig, false));
+  assert(!isSafePortalConfiguration(portalConfig, true));
+  portalConfig.features.subscription_update.enabled = true;
+  await request('/api/payments/billing-portal', 'POST', {}, auth, 503);
+  portalConfig.features.subscription_update.enabled = false;
+  const portal = await request('/api/payments/billing-portal', 'POST', {}, auth);
+  assert.equal(portal.url, 'https://billing.stripe.com/test');
+  assert.equal(portalPayload.customer, sub.customer);
+  assert.equal(portalPayload.configuration, portalConfig.id);
+  env.stripeBillingPortalConfigurationId = previousPortalConfig;
+  console.log('Concurrent subscription checkout and explicit safe billing portal: OK');
   const created = await Promise.all(Array.from({ length: 7 }, (_, i) => request('/api/events', 'POST', {
     title: 'Concurrent planner ' + i, type: 'boda', date: new Date(Date.now() + 86400000).toISOString()
   }, auth, 201)));

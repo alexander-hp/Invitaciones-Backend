@@ -1,6 +1,7 @@
 const Stripe = require('stripe');
 const env = require('../src/config/env');
 const { checkoutItems, priceIdForPlan, productCatalogKey, priceMatchesPlan, keyMode, assertStripeAccount } = require('../src/config/stripeCatalog');
+const { isSafePortalConfiguration } = require('../src/config/stripePortal');
 
 const events = [
   'checkout.session.completed', 'checkout.session.async_payment_succeeded',
@@ -43,10 +44,15 @@ async function main() {
   }
   const expectedUrl = process.env.STRIPE_EXPECTED_WEBHOOK_URL;
   const ready = endpoints.some(hook => hook.missing.length === 0 && expectedUrl && hook.url === expectedUrl);
+  const portal = env.stripeBillingPortalConfigurationId
+    ? await stripe.billingPortal.configurations.retrieve(env.stripeBillingPortalConfigurationId)
+    : null;
+  const billingPortalReady = isSafePortalConfiguration(portal, mode === 'live');
   console.log(JSON.stringify({ mode, account: account.id, chargesEnabled: account.charges_enabled,
     products: products.size, prices: prices.length, rows, webhookSecretConfigured: !!env.stripeWebhookSecret,
-    webhookReady: ready, endpoints }, null, 2));
-  if (rows.some(row => row.status !== 'ok') || !ready || !env.stripeWebhookSecret || !account.charges_enabled) {
+    webhookReady: ready, endpoints, billingPortalReady }, null, 2));
+  if (rows.some(row => row.status !== 'ok') || !ready || !env.stripeWebhookSecret ||
+      (mode === 'live' && !account.charges_enabled) || !billingPortalReady) {
     process.exitCode = 1;
   }
 }

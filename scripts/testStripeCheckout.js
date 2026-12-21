@@ -171,6 +171,20 @@ async function main() {
       const subscription = await stripe.subscriptions.retrieve(completed.subscription);
       if (subscription.livemode) throw new Error('Suscripcion no pertenece al entorno Test');
       console.log('[stripe:test] real test subscription activated');
+      if (env.stripeBillingPortalConfigurationId) {
+        const portal = await api('/payments/billing-portal', { method: 'POST', token, body: {} });
+        const portalUrl = new URL(portal.url);
+        if (portalUrl.hostname !== 'billing.stripe.com' || portalUrl.protocol !== 'https:') throw new Error('Portal Stripe invalido');
+        console.log('[stripe:test] real billing portal session created');
+        const scheduled = await stripe.subscriptions.update(subscription.id, { cancel_at_period_end: true });
+        const payload = JSON.stringify({ id: `evt_local_schedule_${runId}`, type: 'customer.subscription.updated',
+          data: { object: scheduled }, livemode: false });
+        await request(webhookUrl, { method: 'POST', body: JSON.parse(payload),
+          headers: { 'Stripe-Signature': stripe.webhooks.generateTestHeaderString({ payload, secret: process.env.STRIPE_WEBHOOK_SECRET }) } });
+        const afterSchedule = await api('/payments/status', { token });
+        if (!afterSchedule.subscriptionActive || !afterSchedule.subscriptionCancelAtPeriodEnd) throw new Error('Cancelacion programada no sincronizada');
+        console.log('[stripe:test] cancellation at period end preserves access until renewal');
+      }
       const canceled = await stripe.subscriptions.cancel(subscription.id);
       const payload = JSON.stringify({ id: `evt_local_cancel_${runId}`, type: 'customer.subscription.deleted',
         data: { object: canceled }, livemode: false });
