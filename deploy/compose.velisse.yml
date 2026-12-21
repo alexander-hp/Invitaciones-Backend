@@ -1,0 +1,70 @@
+# Run with an environment-specific --project-name and --env-file.
+services:
+  api:
+    image: ${VELISSE_API_IMAGE:?Set a versioned Velisse API image}
+    restart: unless-stopped
+    init: true
+    env_file:
+      - ${VELISSE_API_ENV_FILE:?Set the API environment file outside the repository}
+    environment:
+      NODE_ENV: production
+      PORT: '4000'
+      TRUST_PROXY: ${VELISSE_NETWORK_GATEWAY:-172.30.24.1}
+      OPENWA_BASE_URL: http://openwa:2785
+      OPENWA_MEDIA_BASE_URL: http://api:4000/api
+    ports:
+      - '127.0.0.1:${VELISSE_API_PORT:-4000}:4000'
+    mem_limit: 1400m
+    cpus: 1.5
+    stop_grace_period: 35s
+    logging:
+      driver: json-file
+      options:
+        max-size: '10m'
+        max-file: '3'
+
+  openwa:
+    profiles: [whatsapp]
+    image: ${VELISSE_OPENWA_IMAGE:-velisse-openwa:local}
+    restart: unless-stopped
+    env_file:
+      - ${VELISSE_OPENWA_ENV_FILE:-/opt/velisse/secrets/openwa.env}
+    environment:
+      NODE_ENV: production
+      PORT: '2785'
+      DATABASE_TYPE: sqlite
+      DATABASE_NAME: /app/data/openwa.sqlite
+      DATABASE_SYNCHRONIZE: 'false'
+      ENGINE_TYPE: whatsapp-web.js
+      SESSION_DATA_PATH: /app/data/sessions
+      STORAGE_TYPE: local
+      STORAGE_LOCAL_PATH: /app/data/media
+      PUPPETEER_HEADLESS: 'true'
+      PUPPETEER_ARGS: --no-sandbox,--disable-setuid-sandbox,--disable-dev-shm-usage,--disable-gpu
+      REDIS_ENABLED: 'false'
+      QUEUE_ENABLED: 'false'
+      CACHE_ENABLED: 'false'
+      PLUGINS_ENABLED: 'false'
+    ports:
+      - '127.0.0.1:${VELISSE_OPENWA_PORT:-2785}:2785'
+    volumes:
+      - openwa-data:/app/data
+    mem_limit: 1500m
+    cpus: 0.75
+    shm_size: 256m
+    stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: '10m'
+        max-file: '3'
+
+volumes:
+  openwa-data:
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: ${VELISSE_NETWORK_SUBNET:-172.30.24.0/28}
+          gateway: ${VELISSE_NETWORK_GATEWAY:-172.30.24.1}
