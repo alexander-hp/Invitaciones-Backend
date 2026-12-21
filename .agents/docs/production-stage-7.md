@@ -47,9 +47,30 @@ representativo antes del lanzamiento; no restaurar encima de produccion.
   (HTTP para ACME/redireccion si corresponde), API interna sin puerto 4000
   abierto, administracion por SSM o SSH restringido. Configurar presupuesto,
   alertas, logs y persistencia de secretos antes de habilitar trafico.
-- La instancia EC2, base remota y despliegue aun no se han creado. Atlas
-  requiere iniciar sesion. Meta sigue devolviendo 403 al intentar extraer
+- La instancia EC2 y el despliegue aun no se han creado.
+  Meta sigue devolviendo 403 al intentar extraer
   la pagina de eliminacion de datos; las rutas legales si son accesibles.
+
+## Atlas: provisionamiento confirmado
+
+Se crearon dos proyectos distintos en la organizacion Ale, cada uno con
+su propio cluster Free (M0) en AWS us-east-1, MongoDB 8.0.40:
+
+| Proyecto | Cluster | Base | Estado |
+| --- | --- | --- | --- |
+| Velisse-Prod | velisse-prod | velisse_prod | Activo |
+| Velisse-Staging | velisse-staging | velisse_staging | Activo |
+
+Las dos bases se verificaron en Data Explorer con una coleccion vacia
+`systemsettings`, sin datos de muestra. Ambos planes cuestan USD 0/hora,
+tienen 512 MB de almacenamiento y maximo 500 conexiones. Backups y
+autoescalado deshabilitados. No se modificaron otros proyectos.
+
+Falta crear usuarios de aplicacion con `readWrite` limitado a la base
+correspondiente y autorizar la IP de EC2 (no se ha abierto acceso global).
+Recomendacion EC2: t3a.medium Linux x86_64, 2 vCPU, 4 GiB RAM, 30 GiB gp3
+cifrado e IPv4 fija. Estimacion USD 33.50/mes base a 730 h, sin trafico,
+creditos extra, snapshots, impuestos ni otros servicios. Sin contratar.
 
 ## Siguiente verificacion
 
