@@ -15,7 +15,8 @@
 - QR generado en una prueba con un perfil aislado, sin vincular telefono. La
   sesion administrada por la API de OpenWA todavia agota 90 segundos al iniciar.
   El servicio de WhatsApp del backend permanece deshabilitado. No se enviaron
-  mensajes reales ni se vinculo una cuenta. No declarar listo para produccion.
+  mensajes reales ni se vinculo una cuenta. Se detuvo OpenWA hasta resolverlo;
+  la API sigue healthy. No declarar listo para produccion.
 
 ## Frontend
 
@@ -60,6 +61,10 @@ Lightsail antes de activar Stripe Test. Tres eventos, 450 invitados, diseno de
 100 capas por invitacion; Mongo Atlas staging, limites de produccion activos,
 sin proveedores externos. Solicitudes en lotes espaciados de un segundo.
 
+Para repetir, copiar el script a `/app/scripts/probeStaging.cjs` en un
+contenedor de prueba con base `velisse_staging` y proveedores deshabilitados;
+ejecutar `node /app/scripts/probeStaging.cjs`. Rechaza Stripe habilitado.
+
 | Concurrencia | Solicitudes | Duracion s | p95 ms | p99 ms | Errores |
 | ---: | ---: | ---: | ---: | ---: | ---: |
 | 2 | 40 | 20 | 136 | 200 | 0 |
@@ -70,3 +75,6 @@ Limpieza de todos los IDs de fixtures propios confirmada. No extrapolar TPS ni
 SLO p99 de esta prueba de 70 segundos, limitada a 10 peticiones por segundo.
 Falta carga de 30-60 minutos con escrituras, navegadores y trafico distribuido,
 alertas y rollback; verificar OAuth y acceso real por CloudFront.
+
+Acceso administrativo temporal revocado: clave eliminada y firewall SSH
+restaurado a acceso exclusivo desde la consola de Lightsail.

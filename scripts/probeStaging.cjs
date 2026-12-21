@@ -3,12 +3,12 @@ const crypto = require('node:crypto');
 const { performance } = require('node:perf_hooks');
 const mongoose = require('mongoose');
 const jwt = require('jsonwebtoken');
-const env = require('./src/config/env');
-const User = require('./src/models/User');
-const Event = require('./src/models/Event');
-const Invitation = require('./src/models/Invitation');
-const Guest = require('./src/models/Guest');
-const Rsvp = require('./src/models/Rsvp');
+const env = require('../src/config/env');
+const User = require('../src/models/User');
+const Event = require('../src/models/Event');
+const Invitation = require('../src/models/Invitation');
+const Guest = require('../src/models/Guest');
+const Rsvp = require('../src/models/Rsvp');
 
 const run = crypto.randomBytes(6).toString('hex');
 const ownerIds = [], eventIds = [], invitationIds = [];
