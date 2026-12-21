@@ -45,6 +45,22 @@
 - Docker: imagen velisse-api:hardening-stage6, Node 22.24.0, /ready 200,
   proxy de medios local 404 bajo NODE_ENV=production, SIGTERM exit 0.
 
+## Carga mixta local
+
+LOAD_SECONDS=120, LOAD_CONCURRENCY=20,50, LOAD_WRITES=true.
+20 eventos, 3000 invitados, 100 capas por invitacion, Mongo temporal,
+proveedores simulados y limitadores de produccion deshabilitados.
+
+| Concurrentes | Solicitudes | RPS | p95 ms | p99 ms | Errores | RSS MB |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 20 | 17532 | 146 | 304.3 | 348.2 | 0 | 329 |
+| 50 | 15180 | 126 | 800 | 849.7 | 0 | 340 |
+
+Total: 32712 solicitudes, 6546 escrituras RSVP, 200 respuestas distintas
+y cero duplicados. P99 RSVP a 50 concurrentes: 889.4 ms.
+Prueba en Node 20 local, no representa una garantia de capacidad, TPS
+remotas ni disponibilidad en produccion.
+
 ## Bloqueos de salida a produccion
 
 1. Velisse Live sigue sin habilitar cobros ni transferencias, detalles de
