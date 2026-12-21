@@ -18,7 +18,9 @@ No se contrato otra instancia ni se activaron pagos Live.
   GET, HEAD, PUT. No se altero el bucket anterior.
 - Prueba real: API genera URL de subida firmada; OPTIONS 200, PUT PNG 200,
   lectura por CloudFront 200 con bytes iguales, lectura directa S3 403.
-  Se borro el objeto temporal utilizando la credencial limitada.
+  Se borro el objeto temporal utilizando la credencial limitada y se confirmo
+  que ya devuelve 403. Una solicitud desde CloudShell, fuera de la IP permitida,
+  tambien devolvio 403 en `/media/*`.
 - Antes de publicar: definir privacidad por recurso de invitacion, autorizacion
   de descargas privadas, limpieza de recursos y politica de cache en produccion.
   OAC protege el origen, no sustituye permisos por invitado.
@@ -49,6 +51,7 @@ No se contrato otra instancia ni se activaron pagos Live.
   Mailpit ~8 MiB. WhatsApp permanece deshabilitado en la aplicacion hasta
   vincular un dispositivo autorizado, comprobar persistencia de la sesion,
   verificar envio de texto y del pase PNG y documentar fallos de entrega.
+  El contenedor se detuvo al finalizar para no consumir recursos sin vincular.
 
 ## OAuth
 
@@ -75,3 +78,18 @@ Es una prueba de estabilidad a 1 req/s, no un maximo de capacidad, ni mide la
 latencia desde el navegador. Antes de lanzar: prueba prolongada con concurrencia
 realista, alertas, restauracion de respaldo, politicas de privacidad revisadas,
 proveedores reales, Stripe Live y aprobacion explicita de salida.
+
+## Operacion y cierre
+
+- Tres alarmas de Lightsail creadas y verificadas en us-east-1 sobre velisse-prod:
+  `velisse-cpu-high` (CPU >=75%, 3 de 3 periodos de 5 min),
+  `velisse-burst-low` (capacidad burst <=20%, 3 de 3 periodos de 5 min),
+  `velisse-health-failed` (StatusCheckFailed >=1, 2 de 2 periodos de 5 min,
+  datos ausentes como fallo). Estado inicial INSUFFICIENT_DATA. Notificaciones
+  externas desactivadas: aun no existe contacto regional confirmado.
+- API `/health` 200 y Docker healthy, RAM disponible ~3004 MiB, disco raiz 16%
+  usado al terminar. Clave SSH temporal revocada y eliminada localmente; regla
+  TCP 22 restaurada a Lightsail browser SSH only.
+- Pendiente: contacto de alarmas y prueba de notificacion; monitor externo de
+  HTTPS; respaldo cifrado con restauracion comprobada en staging; revisar
+  actualizaciones de seguridad del sistema antes de publicar.
