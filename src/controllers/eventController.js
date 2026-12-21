@@ -13,7 +13,8 @@ const { identifyExternalGuest } = require('../utils/externalGuestIdentity');
 const { signGuestSession } = require('../utils/guestSession');
 const emailService = require('../services/emailService');
 const env = require('../config/env');
-const { getPlanDefinition, getEffectivePlanLimits, assertEffectivePlanFeature, isSubscriptionActive, normalizePlan } = require('../config/plans');
+const { getEffectivePlanLimits, assertEffectivePlanFeature, isSubscriptionActive } = require('../config/plans');
+const { getPlannerUsage, withPlannerSlotLock } = require('../services/plannerSlots');
 
 function normalizeEmail(email) {
   return String(email || '').toLowerCase().trim();
@@ -161,33 +162,16 @@ exports.create = asyncHandler(async (req, res) => {
   const wantsPlannerSlot = rawBody.usePlannerSlot !== false;
   delete rawBody.usePlannerSlot;
 
-  let plannerCovered = false;
-  let plannerAssignedAt;
-
-  if (isSubscriptionActive(req.user) && wantsPlannerSlot && (rawBody.mode || 'invitation') === 'invitation') {
-    const subDef = getPlanDefinition(normalizePlan(req.user.subscriptionPlan || req.user.plan));
-    const lim = subDef?.plannerLimits;
-    if (lim) {
-      const now = new Date();
-      const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
-      const [activePlannerCount, monthPlannerCount] = await Promise.all([
-        Event.countDocuments({ owner: req.user._id, plannerCovered: true, status: { $ne: 'archived' } }),
-        Event.countDocuments({ owner: req.user._id, plannerAssignedAt: { $gte: monthStart } })
-      ]);
-      if (activePlannerCount < lim.activeEvents && monthPlannerCount < lim.newEventsPerMonth) {
-        plannerCovered = true;
-        plannerAssignedAt = now;
-      }
-    }
-  }
-
   const payload = await ensureExternalPortalPayload(rawBody);
-  const event = await Event.create({
-    ...payload,
-    owner: req.user._id,
-    plannerCovered,
-    ...(plannerAssignedAt ? { plannerAssignedAt } : {})
-  });
+  const create = async (user, useSlot) => {
+    const usage = useSlot ? await getPlannerUsage(user) : null;
+    const plannerCovered = Boolean(usage && usage.activeUsed < usage.activeLimit && usage.monthUsed < usage.monthLimit);
+    return Event.create({ ...payload, owner: req.user._id, plannerCovered,
+      ...(plannerCovered ? { plannerAssignedAt: new Date() } : {}) });
+  };
+  const event = wantsPlannerSlot && (rawBody.mode || 'invitation') === 'invitation' && isSubscriptionActive(req.user)
+    ? await withPlannerSlotLock(req.user._id, user => create(user, true))
+    : await create(req.user, false);
   res.status(201).json({ event });
 });
 

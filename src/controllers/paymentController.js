@@ -25,6 +25,7 @@ const {
 const asyncHandler = require('../utils/asyncHandler');
 const { requireEventAccess } = require('../utils/eventAccess');
 const { assertStripeAccount, priceIdForPlan, priceMatchesPlan, canonicalPlans } = require('../config/stripeCatalog');
+const { getPlannerUsage: getPlannerUsageForUser, assignPlannerSlot } = require('../services/plannerSlots');
 
 const stripe = env.stripeSecretKey ? new Stripe(env.stripeSecretKey) : null;
 
@@ -309,26 +310,6 @@ exports.listPlans = asyncHandler(async (_req, res) => {
   });
 });
 
-async function getPlannerUsageForUser(user) {
-  if (!isSubscriptionActive(user)) return null;
-  const subDef = getPlanDefinition(normalizePlan(user.subscriptionPlan || user.plan));
-  const lim = subDef?.plannerLimits;
-  if (!lim) return null;
-  const now = new Date();
-  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
-  const [activeUsed, monthUsed] = await Promise.all([
-    Event.countDocuments({ owner: user._id, plannerCovered: true, status: { $ne: 'archived' } }),
-    Event.countDocuments({ owner: user._id, plannerAssignedAt: { $gte: monthStart } })
-  ]);
-  return {
-    activeUsed,
-    activeLimit: lim.activeEvents,
-    monthUsed,
-    monthLimit: lim.newEventsPerMonth,
-    planName: subDef.name
-  };
-}
-
 exports.status = asyncHandler(async (req, res) => {
   let event = null;
   let ownerPlanUser = req.user;
@@ -372,50 +353,12 @@ exports.status = asyncHandler(async (req, res) => {
 });
 
 exports.updatePlannerSlot = asyncHandler(async (req, res) => {
-  if (!isSubscriptionActive(req.user)) {
-    const error = new Error('Necesitas una suscripción Wedding Planner activa para asignar cupos.');
-    error.statusCode = 402;
-    throw error;
-  }
-
   const { eventId, covered } = req.validated.body;
-  const event = await Event.findOne({ _id: eventId, owner: req.user._id });
-  if (!event) {
-    const error = new Error('Evento no encontrado');
-    error.statusCode = 404;
-    throw error;
-  }
-
-  if (covered && !event.plannerCovered) {
-    const usage = await getPlannerUsageForUser(req.user);
-    if (usage && usage.activeUsed >= usage.activeLimit) {
-      const error = new Error(`Ya ocupaste tus ${usage.activeLimit} eventos activos simultáneos de ${usage.planName}. Libera uno o contrata su plan individual.`);
-      error.statusCode = 402;
-      throw error;
-    }
-    const now = new Date();
-    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
-    const alreadyCountedThisMonth = event.plannerAssignedAt && new Date(event.plannerAssignedAt) >= monthStart;
-    if (usage && !alreadyCountedThisMonth && usage.monthUsed >= usage.monthLimit) {
-      const error = new Error(`Ya asignaste tus ${usage.monthLimit} eventos nuevos de este mes en ${usage.planName}. Puedes pagar este evento por separado o esperar al próximo ciclo.`);
-      error.statusCode = 402;
-      throw error;
-    }
-    event.plannerCovered = true;
-    if (!alreadyCountedThisMonth) {
-      event.plannerAssignedAt = now;
-    }
-    await event.save();
-  } else if (!covered && event.plannerCovered) {
-    event.plannerCovered = false;
-    await event.save();
-  }
-
-  const plannerUsage = await getPlannerUsageForUser(req.user);
+  const { event, user, plannerUsage } = await assignPlannerSlot(req.user, eventId, covered);
   res.json({
     event,
     plannerUsage,
-    eventPlanDefinition: getEffectivePlanDefinition(req.user, event),
+    eventPlanDefinition: getEffectivePlanDefinition(user, event),
     message: event.plannerCovered
       ? `«${event.title}» ahora está cubierto por tu suscripción ${plannerUsage?.planName || 'Planner'}.`
       : `«${event.title}» ahora usa su plan independiente (${normalizePlan(event.plan).toUpperCase()}).`
@@ -474,7 +417,7 @@ exports.createCheckout = asyncHandler(async (req, res) => {
   const checkoutMode = selected.billingType === 'subscription' ? 'subscription' : 'payment';
   if (stripe) {
     await assertStripeAccount(stripe);
-    if (env.nodeEnv === 'production' && (!resolvedPriceId || !env.stripeWebhookSecret)) {
+    if ((env.nodeEnv === 'production' || env.stripeExpectedAccountId) && (!resolvedPriceId || !env.stripeWebhookSecret)) {
       return res.status(503).json({ message: 'El precio o webhook de Stripe no esta configurado.' });
     }
   }

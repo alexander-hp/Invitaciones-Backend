@@ -3,7 +3,7 @@ require('dotenv').config();
 const nodeEnv = process.env.NODE_ENV || 'development';
 const jwtSecret = process.env.JWT_SECRET || (nodeEnv === 'production' ? '' : 'dev_secret');
 
-if (nodeEnv === 'production' && (!jwtSecret || jwtSecret === 'dev_secret')) {
+if (nodeEnv === 'production' && (jwtSecret.length < 32 || jwtSecret === 'change_me_in_production')) {
   throw new Error('JWT_SECRET must be configured with a non-default value in production');
 }
 

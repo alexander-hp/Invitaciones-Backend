@@ -24,7 +24,9 @@ const userSchema = new mongoose.Schema({
   stripeCustomerId: { type: String, index: true },
   stripeSubscriptionId: { type: String, index: true },
   subscriptionCurrentPeriodEnd: Date,
-  subscriptionCancelAtPeriodEnd: { type: Boolean, default: false }
+  subscriptionCancelAtPeriodEnd: { type: Boolean, default: false },
+  plannerSlotLockToken: { type: String, select: false },
+  plannerSlotLockUntil: { type: Date, select: false }
 }, { timestamps: true });
 
 userSchema.methods.comparePassword = function comparePassword(password) {

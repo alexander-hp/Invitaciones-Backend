@@ -15,6 +15,22 @@ propio catalogo y precios; los IDs de Test no son reutilizables en Live.
 
 ## Conectar el entorno de prueba correcto
 
+Etapa 4: los 21 IDs de precios y el ID de cuenta Test ya quedaron asociados
+en el .env local. La clave anterior de All Fitness no se reutiliza para
+compras: la API rechaza la cuenta incorrecta. La autorizacion CLI de Velisse
+no se completo, por lo que la clave y el secreto webhook de Velisse siguen
+pendientes. En PowerShell, desde el backend:
+
+```powershell
+npm run connect:stripe:test
+```
+
+El comando pide los dos secretos sin mostrarlos, verifica cuenta, precios,
+moneda y periodicidad consultando Stripe y actualiza solo las variables
+STRIPE correspondientes. Reiniciar el backend tras completar. El script
+test:stripe comprueba ademas que Checkout utiliza el price ID registrado.
+No pegar claves en el chat ni en Git.
+
 En el gestor de secretos del entorno local/staging, configurar la llave de
 Velisse Test (no la de All Fitness). No enviar la llave por chat ni agregarla
 al repositorio. Obtener el secreto del webhook de ese mismo entorno.

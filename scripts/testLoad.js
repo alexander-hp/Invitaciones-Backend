@@ -31,6 +31,9 @@ const eventCount = numberSetting('LOAD_EVENTS', 20, 100);
 const guestCount = numberSetting('LOAD_GUESTS', 150, 500);
 const concurrency = (process.env.LOAD_CONCURRENCY || '5,20,50').split(',').map(Number);
 assert(concurrency.every(n => Number.isInteger(n) && n > 0 && n <= 100), 'Invalid LOAD_CONCURRENCY');
+const includeWrites = process.env.LOAD_WRITES === 'true';
+const emailService = require('../src/services/emailService');
+emailService.sendRsvpNotification = async () => {};
 
 function percentile(values, p) {
   if (!values.length) return null;
@@ -67,9 +70,10 @@ async function main() {
   // Suppress per-request terminal logging: it would dominate the benchmark.
   const write = process.stdout.write;
   let totalErrors = 0;
-  console.log(JSON.stringify({ node: process.version, events: eventCount, guests: eventCount * guestCount, seconds, concurrency }));
+  console.log(JSON.stringify({ node: process.version, events: eventCount, guests: eventCount * guestCount, seconds, concurrency, includeWrites }));
   for (const parallel of concurrency) {
     const samples = { public: [], guests: [], dashboard: [] };
+    if (includeWrites) samples.rsvp = [];
     const errors = {};
     const delay = monitorEventLoopDelay({ resolution: 20 });
     let requests = 0;
@@ -81,13 +85,20 @@ async function main() {
         let iteration = 0;
         while (performance.now() - start < seconds * 1000) {
           const fixture = fixtures[(worker + iteration) % fixtures.length];
-          const kind = ['public', 'public', 'public', 'guests', 'dashboard'][(worker + iteration++) % 5];
+          const mix = includeWrites ? ['public', 'public', 'guests', 'dashboard', 'rsvp'] : ['public', 'public', 'public', 'guests', 'dashboard'];
+          const kind = mix[(worker + iteration++) % mix.length];
           const path = kind === 'public' ? '/invitations/public/' + fixture.slug
-            : kind === 'guests' ? '/guests/event/' + fixture.event : '/dashboard/event/' + fixture.event;
+            : kind === 'guests' ? '/guests/event/' + fixture.event
+              : kind === 'rsvp' ? '/rsvps/public/' + fixture.slug : '/dashboard/event/' + fixture.event;
           const then = performance.now();
           try {
             const response = await fetch(base + path, {
-              headers: kind === 'public' ? {} : { Authorization: 'Bearer ' + fixture.token },
+              method: kind === 'rsvp' ? 'POST' : 'GET',
+              headers: kind === 'rsvp' ? { 'Content-Type': 'application/json' } : kind === 'public' ? {} : { Authorization: 'Bearer ' + fixture.token },
+              ...(kind === 'rsvp' ? { body: JSON.stringify({
+                name: 'Load participant ' + worker, email: 'load-rsvp-' + worker + '@example.test',
+                response: 'confirmed', companions: 0
+              }) } : {}),
               signal: AbortSignal.timeout(15000)
             });
             await response.arrayBuffer();
@@ -113,6 +124,14 @@ async function main() {
         values.sort((a, b) => a - b);
         return [key, { count: values.length, p95Ms: percentile(values, .95), p99Ms: percentile(values, .99) }];
       })) }));
+  }
+  if (includeWrites) {
+    const duplicates = await Rsvp.aggregate([
+      { $group: { _id: { invitation: '$invitation', email: '$emailNormalized' }, count: { $sum: 1 } } },
+      { $match: { count: { $gt: 1 } } }, { $count: 'duplicates' }
+    ]);
+    assert.equal(duplicates.length, 0, 'Duplicate RSVP after concurrent writes');
+    console.log(JSON.stringify({ savedRsvps: await Rsvp.countDocuments(), duplicateGroups: 0 }));
   }
   assert.equal(totalErrors, 0, 'Unexpected request errors');
 }

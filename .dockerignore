@@ -1,0 +1,10 @@
+.git
+.env
+.env.*
+node_modules
+backups
+uploads
+coverage
+graphify-out
+.agents
+*.log

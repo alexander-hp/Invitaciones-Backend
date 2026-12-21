@@ -113,8 +113,8 @@ async function main() {
   const previousNodeEnv = env.nodeEnv;
   env.nodeEnv = 'production';
   try {
-    for (let i = 0; i < 30; i++) await request('/api/auth/login', 'POST', {}, null, 400);
-    await request('/api/auth/login', 'POST', {}, null, 429);
+    for (let i = 0; i < 30; i++) await request('/api/auth/login', 'POST', { email: 'missing@example.test', password: 'test' }, null, 401);
+    await request('/api/auth/login', 'POST', { email: 'missing@example.test', password: 'test' }, null, 429);
     await request('/ready');
   } finally {
     env.nodeEnv = previousNodeEnv;
@@ -211,6 +211,15 @@ async function main() {
   plannerSession.payment_status = 'paid';
   assert.equal((await request('/api/payments/confirm-session', 'POST', { sessionId: plannerSession.id }, auth)).confirmed, true);
   assert.equal((await User.findById(owner.id)).subscriptionStatus, 'active');
+  const created = await Promise.all(Array.from({ length: 7 }, (_, i) => request('/api/events', 'POST', {
+    title: 'Concurrent planner ' + i, type: 'boda', date: new Date(Date.now() + 86400000).toISOString()
+  }, auth, 201)));
+  assert.equal(created.filter(result => result.event.plannerCovered).length, 3);
+  const usage = (await request('/api/payments/status', 'GET', null, auth)).plannerUsage;
+  assert.equal(usage.monthUsed, 3);
+  const uncovered = created.find(result => !result.event.plannerCovered).event;
+  await request('/api/payments/planner-slots', 'POST', { eventId: uncovered._id, covered: true }, auth, 402);
+  await request('/api/payments/planner-slots', 'POST', { eventId: event.id, covered: true }, auth, 400);
   sub.cancel_at_period_end = true;
   await request('/webhook', 'POST', { type: 'customer.subscription.updated', data: { object: sub } }, null, 200, { 'stripe-signature': 'test-valid' });
   const scheduled = await request('/api/payments/status', 'GET', null, auth);

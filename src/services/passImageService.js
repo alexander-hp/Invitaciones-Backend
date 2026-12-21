@@ -70,7 +70,7 @@ function shapeClipPath(kind) {
 
 // Dynamically import puppeteer using pathToFileURL to support CommonJS and ES Module on Windows/Linux
 async function getPuppeteer() {
-  const puppeteerPath = require.resolve('puppeteer');
+  const puppeteerPath = require.resolve('puppeteer-core');
   const puppeteerFileUrl = url.pathToFileURL(puppeteerPath).href;
   const puppeteerModule = await import(puppeteerFileUrl);
   const puppeteer = puppeteerModule.default || puppeteerModule;
@@ -112,7 +112,16 @@ async function getOrCreateBrowser() {
 
   browserPromise = (async () => {
     const puppeteer = await getPuppeteer();
+    const candidates = [
+      process.env.PUPPETEER_EXECUTABLE_PATH,
+      process.platform === 'win32' && path.join(process.env.ProgramFiles || 'C:/Program Files', 'Google/Chrome/Application/chrome.exe'),
+      process.platform === 'win32' && path.join(process.env['ProgramFiles(x86)'] || 'C:/Program Files (x86)', 'Microsoft/Edge/Application/msedge.exe'),
+      '/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/google-chrome'
+    ].filter(Boolean);
+    const executablePath = candidates.find(candidate => fs.existsSync(candidate));
+    if (!executablePath) throw new Error('Chromium no instalado. Configura PUPPETEER_EXECUTABLE_PATH.');
     const browser = await puppeteer.launch({
+      executablePath,
       headless: 'new',
       args: [
         '--no-sandbox',

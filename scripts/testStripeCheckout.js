@@ -1,6 +1,8 @@
 require('dotenv').config();
 
 const Stripe = require('stripe');
+const env = require('../src/config/env');
+const { assertStripeAccount, priceIdForPlan, keyMode } = require('../src/config/stripeCatalog');
 
 const apiUrl = (process.env.STRIPE_TEST_API_URL || 'http://localhost:4000/api').replace(/\/$/, '');
 const webhookUrl = process.env.STRIPE_TEST_WEBHOOK_URL || 'http://localhost:4000/webhook';
@@ -11,7 +13,8 @@ const packageKey = process.env.STRIPE_TEST_PACKAGE || 'signature';
 
 function assertEnv() {
   if (!process.env.STRIPE_SECRET_KEY) throw new Error('STRIPE_SECRET_KEY no configurado');
-  if (!process.env.STRIPE_SECRET_KEY.startsWith('sk_test_')) throw new Error('STRIPE_SECRET_KEY no esta en modo test');
+  if (keyMode(process.env.STRIPE_SECRET_KEY) !== 'test') throw new Error('STRIPE_SECRET_KEY no esta en modo test');
+  if (!env.stripeExpectedAccountId) throw new Error('Configura STRIPE_EXPECTED_ACCOUNT_ID antes de realizar pruebas');
   if (!process.env.STRIPE_WEBHOOK_SECRET) throw new Error('STRIPE_WEBHOOK_SECRET no configurado');
   if (!process.env.STRIPE_WEBHOOK_SECRET.startsWith('whsec_')) throw new Error('STRIPE_WEBHOOK_SECRET no parece valido');
 }
@@ -87,6 +90,7 @@ async function postSignedWebhook(stripe, session) {
 async function main() {
   assertEnv();
   const stripe = new Stripe(process.env.STRIPE_SECRET_KEY);
+  await assertStripeAccount(stripe);
   console.log(`[stripe:test] API ${apiUrl}`);
   console.log(`[stripe:test] webhook ${webhookUrl}`);
 
@@ -128,6 +132,12 @@ async function main() {
   if (packageKey === 'signature' && session.metadata?.eventId !== eventId) throw new Error('Stripe session metadata.eventId inesperado');
   if (!session.metadata?.paymentId) throw new Error('Stripe session sin metadata.paymentId');
   console.log('[stripe:test] stripe session retrieved');
+  const configuredPrice = priceIdForPlan(require('../src/config/plans').getCheckoutItemDefinition(packageKey));
+  const items = await stripe.checkout.sessions.listLineItems(session.id, { limit: 10 });
+  if (!configuredPrice || items.data.length !== 1 || items.data[0].price?.id !== configuredPrice) {
+    if (session.status === 'open') await stripe.checkout.sessions.expire(session.id);
+    throw new Error('Checkout no esta usando el precio registrado del catalogo');
+  }
 
   if (session.amount_total !== require('../src/config/plans').getPlanDefinition(packageKey).amount || session.currency !== 'mxn') {
     throw new Error('Stripe no coincide con el catalogo');
