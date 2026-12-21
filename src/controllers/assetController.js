@@ -5,6 +5,7 @@ const { getPlanLimits, getEffectivePlanLimits, assertEffectivePlanFeature } = re
 const WhatsAppMediaAsset = require('../models/WhatsAppMediaAsset');
 const asyncHandler = require('../utils/asyncHandler');
 const { requireEventAccess } = require('../utils/eventAccess');
+const { requestPublicMedia } = require('../utils/publicMediaRequest');
 
 const s3 = new S3Client({ region: env.awsRegion });
 const IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
@@ -140,9 +141,13 @@ function inspectPreviewKind(type) {
 
 async function fetchUrlMetadata(url) {
   const headers = { 'User-Agent': 'KyndraSoft-AssetInspector/1.0' };
-  let response = await fetch(url, { method: 'HEAD', headers }).catch(() => null);
+  const probe = options => requestPublicMedia(url, { ...options, redirects: 3 }).catch(error => {
+    if (error.statusCode === 400) throw error;
+    return null;
+  });
+  let response = await probe({ method: 'HEAD', headers });
   if (!response || !response.ok || !response.headers.get('content-type')) {
-    response = await fetch(url, { method: 'GET', headers: { ...headers, Range: 'bytes=0-1023' } }).catch(() => null);
+    response = await probe({ method: 'GET', headers: { ...headers, Range: 'bytes=0-1023' } });
   }
   return response;
 }
@@ -168,7 +173,8 @@ exports.exportImage = asyncHandler(async (req, res) => {
     error.statusCode = 400;
     throw error;
   }
-  const response = await fetch(url, { redirect: 'error', headers: { 'User-Agent': 'KyndraSoft-Export/1.0' } });
+  const response = await requestPublicMedia(url, { method: 'GET', maxBytes: MAX_IMAGE_SIZE,
+    headers: { 'User-Agent': 'KyndraSoft-Export/1.0' } });
   const contentType = normalizeContentType(response.headers.get('content-type'));
   const contentLength = Number(response.headers.get('content-length') || 0);
   if (!response.ok || !IMAGE_TYPES.has(contentType) || contentLength > MAX_IMAGE_SIZE) {
@@ -176,7 +182,7 @@ exports.exportImage = asyncHandler(async (req, res) => {
     error.statusCode = 400;
     throw error;
   }
-  const buffer = Buffer.from(await response.arrayBuffer());
+  const buffer = response.buffer;
   if (buffer.length > MAX_IMAGE_SIZE) {
     const error = new Error('La imagen supera el límite permitido');
     error.statusCode = 413;

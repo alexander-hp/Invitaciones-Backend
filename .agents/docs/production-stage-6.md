@@ -22,6 +22,11 @@
   Stripe de otro modo. Los logs HTTP no registran URLs con tokens; los
   errores 5xx incluyen requestId en lugar de informacion interna. El proxy
   a MinIO local queda deshabilitado en produccion.
+- Inspeccion de URLs y exportacion de imagenes: solo destinos HTTP(S)
+  publicos, IP verificada y fijada en la conexion, redirecciones verificadas,
+  timeout y limite de descarga. Se probo una imagen publica real y se
+  rechazaron direcciones internas y respuestas demasiado grandes.
+  Aplicar tambien restricciones de salida de red en staging y produccion.
 - audit:release verifica configuracion sin imprimir secretos. audit:stripe
   verifica catalogo, portal y webhook remoto; charges_enabled es un requisito
   de Live, no de un sandbox. La auditoria local de release falla correctamente:
@@ -30,7 +35,7 @@
 ## Pruebas
 
 - Backend: check, test:stripe-config, test:release-config, test:rsvp-migration,
-  test:hardening, test:visual-persistence, test:whatsapp, test:whatsapp-pass,
+  test:hardening, test:visual-persistence, test:public-media, test:whatsapp, test:whatsapp-pass,
   test:integration-guide y smoke:mvp correctas.
 - audit:rsvp: cero duplicados y ambos indices unicos requeridos.
 - npm audit --omit=dev backend: cero avisos.

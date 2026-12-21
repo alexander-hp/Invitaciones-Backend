@@ -183,6 +183,8 @@ async function main() {
   }
   const owner = await User.create({ name: 'Owner', email: 'owner@example.test' });
   const auth = jwt.sign({ sub: owner.id }, env.jwtSecret, { expiresIn: '1h' });
+  await request('/api/assets/inspect-url', 'POST', { url: 'http://127.0.0.1/secret.png' }, auth, 400);
+  await request('/api/assets/inspect-url', 'POST', { url: 'http://169.254.169.254/latest/meta-data/' }, auth, 400);
   const event = await Event.create({ owner: owner.id, title: 'Test event', date: new Date(), type: 'otro',
     mode: 'external_dashboard', externalPortalSlug: 'hardening', plan: 'signature', planExpiresAt: new Date('2030-01-01') });
   const guest = await Guest.create({ owner: owner.id, event: event.id, name: 'Guest', email: 'guest@example.test', phone: '+52 272 123 4567', accessPin: '1234' });

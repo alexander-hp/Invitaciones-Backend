@@ -28,6 +28,7 @@
         "audit:stripe": "node scripts/auditStripeCatalog.js",
         "audit:release": "node scripts/auditReleaseConfig.js",
         "test:release-config": "node scripts/testReleaseConfig.js",
+        "test:public-media": "node scripts/testPublicMediaRequest.js",
         "connect:stripe:test": "powershell -NoProfile -File scripts/connectVelisseTest.ps1",
         "configure:stripe:test-portal": "node scripts/configureStripeTestPortal.js",
         "test:stripe-config": "node scripts/testConnectVelisse.js",
