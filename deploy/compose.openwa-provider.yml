@@ -1,0 +1,5 @@
+services:
+  openwa:
+    cpus: 1.5
+    environment:
+      PUPPETEER_ARGS: --no-sandbox,--disable-dev-shm-usage,--disable-gpu

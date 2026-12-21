@@ -1,0 +1,6 @@
+services:
+  openwa:
+    volumes:
+      - openwa-v3-data:/app/data
+volumes:
+  openwa-v3-data:
