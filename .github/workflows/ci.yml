@@ -8,11 +8,27 @@ on:
 jobs:
   check:
     runs-on: ubuntu-latest
+    services:
+      mongo:
+        image: mongo:7
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.adminCommand({ping:1}).ok'"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
       - run: npm ci
       - run: npm run check
+      - run: npm audit --omit=dev --audit-level=high
+      - run: npm run test:stripe-config
+      - run: npm run test:rsvp-migration
+      - run: npm run test:hardening
+      - run: npm run test:visual-persistence
+      - run: npm run test:whatsapp

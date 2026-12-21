@@ -47,11 +47,10 @@ const eventMemberSchema = new mongoose.Schema({
   lastUsedAt: Date
 }, { timestamps: true });
 
-eventMemberSchema.pre('validate', function applyRolePermissions(next) {
+eventMemberSchema.pre('validate', function applyRolePermissions() {
   if (!this.permissions || this.permissions.length === 0) {
     this.permissions = ROLE_PERMISSIONS[this.role] || ROLE_PERMISSIONS.client;
   }
-  next();
 });
 
 eventMemberSchema.index({ event: 1, email: 1 }, { unique: true });

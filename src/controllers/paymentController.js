@@ -146,7 +146,7 @@ async function activateExtraPayment(payment) {
         startDate: { $max: [{ $ifNull: ['$planExpiresAt', activatedAt] }, activatedAt] },
         unit: 'month', amount: extra.extensionMonths
       } } } : {})
-    } }]);
+    } }], { updatePipeline: true });
     if (!await Event.exists({ _id: payment.event, owner: payment.owner, appliedPaymentIds: payment._id })) {
       throw new Error('No se pudo aplicar el extra al evento');
     }
@@ -269,7 +269,7 @@ async function fulfillCheckout(payment, session, stripeEventId) {
 
   payment = await Payment.findOneAndUpdate({ _id: payment._id, status: { $in: ['pending', 'failed'] } }, [
     { $set: { activationStartedAt: { $ifNull: ['$activationStartedAt', new Date()] } } }
-  ], { new: true });
+  ], { returnDocument: 'after', updatePipeline: true });
   if (!payment) return Boolean(await Payment.exists({ stripeSessionId: session.id, status: 'paid' }));
 
   payment.stripeSessionId = session.id;

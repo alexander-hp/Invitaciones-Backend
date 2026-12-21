@@ -40,7 +40,7 @@ const guestSchema = new mongoose.Schema({
   lastMessageError: { type: String, trim: true }
 }, { timestamps: true });
 
-guestSchema.pre('validate', function ensureCheckInCode(next) {
+guestSchema.pre('validate', function ensureCheckInCode() {
   if (this.isNew) {
     if (!this.checkInCode) this.checkInCode = crypto.randomBytes(5).toString('hex').toUpperCase();
     if (!this.qrCode) this.qrCode = this.checkInCode;
@@ -51,7 +51,6 @@ guestSchema.pre('validate', function ensureCheckInCode(next) {
     if (this.isModified('checkInCode') && !this.checkInCode) this.checkInCode = crypto.randomBytes(5).toString('hex').toUpperCase();
     if (this.isModified('qrCode') && !this.qrCode) this.qrCode = this.checkInCode || crypto.randomBytes(5).toString('hex').toUpperCase();
   }
-  next();
 });
 
 guestSchema.index(

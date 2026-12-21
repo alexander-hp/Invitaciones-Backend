@@ -3,6 +3,9 @@
     "version": "0.1.0",
     "description": "API Express para SaaS de invitaciones digitales interactivas.",
     "main": "src/server.js",
+    "engines": {
+        "node": ">=22.12.0"
+    },
     "scripts": {
         "dev": "nodemon src/server.js",
         "start": "nodemon src/server.js",
@@ -20,6 +23,7 @@
         "test:smtp": "node scripts/testSmtp.js",
         "test:stripe": "node scripts/testStripeCheckout.js",
         "test:hardening": "node scripts/testProductionHardening.js",
+        "test:visual-persistence": "node scripts/testDesignPersistence.js",
         "test:load": "node scripts/testLoad.js",
         "audit:stripe": "node scripts/auditStripeCatalog.js",
         "connect:stripe:test": "powershell -NoProfile -File scripts/connectVelisseTest.ps1",
@@ -44,13 +48,13 @@
         "cors": "^2.8.5",
         "csv-parse": "^7.0.3",
         "dotenv": "^16.4.5",
-        "express": "^4.19.2",
+        "express": "^4.22.3",
         "express-rate-limit": "^7.3.1",
         "helmet": "^7.1.0",
         "jsonwebtoken": "^9.0.2",
         "jszip": "^3.10.1",
         "lucide-static": "^1.76.0",
-        "mongoose": "^8.4.3",
+        "mongoose": "^9.13.6",
         "morgan": "^1.10.0",
         "multer": "^2.0.2",
         "nodemailer": "^10.6.8",
@@ -59,7 +63,7 @@
         "read-excel-file": "^9.0.10",
         "slugify": "^1.6.6",
         "stripe": "^15.10.0",
-        "zod": "^3.23.8"
+        "zod": "^4.6.7"
     },
     "devDependencies": {
         "nodemon": "^3.1.4"

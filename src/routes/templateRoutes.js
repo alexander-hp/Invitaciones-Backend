@@ -11,7 +11,7 @@ const templateBody = z.object({
   eventType: z.enum(['boda', 'xv', 'graduacion', 'cumpleanos', 'bautizo', 'otro']),
   tier: z.enum(['free', 'premium']).optional(),
   previewImageUrl: z.string().url().optional().or(z.literal('')),
-  config: z.record(z.any()).optional(),
+  config: z.record(z.string(), z.any()).optional(),
   active: z.boolean().optional()
 }).strict();
 

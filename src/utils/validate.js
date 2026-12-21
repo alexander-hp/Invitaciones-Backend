@@ -7,7 +7,7 @@ function validate(schema) {
       const error = new Error('Datos invalidos');
       error.statusCode = 400;
       error.details = {
-        ...result.error.flatten(),
+        ...z.flattenError(result.error),
         issues: result.error.issues.map((issue) => ({ path: issue.path, message: issue.message }))
       };
       return next(error);
