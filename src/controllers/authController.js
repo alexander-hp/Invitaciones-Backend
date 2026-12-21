@@ -7,7 +7,7 @@ const asyncHandler = require('../utils/asyncHandler');
 
 const PASSWORD_RESET_MESSAGE = 'Si el email existe, se enviara un enlace de recuperacion.';
 const PASSWORD_RESET_TTL_MS = 60 * 60 * 1000;
-const SOCIAL_PROVIDERS = ['google', 'facebook', 'apple'];
+const SOCIAL_PROVIDERS = ['google', 'facebook'];
 
 function signToken(user) {
   return jwt.sign({ sub: user._id, role: user.role }, env.jwtSecret, { expiresIn: env.jwtExpiresIn });
@@ -49,8 +49,8 @@ function invalidSocialToken() {
   return error;
 }
 
-async function fetchJson(url) {
-  const response = await fetch(url);
+async function fetchJson(url, options = {}) {
+  const response = await fetch(url, { ...options, signal: AbortSignal.timeout(10000), redirect: 'error' });
   if (!response.ok) {
     const error = new Error('No se pudo validar el proveedor social');
     error.statusCode = 401;
@@ -60,11 +60,12 @@ async function fetchJson(url) {
 }
 
 async function verifyGoogle({ idToken }) {
-  if (!idToken) return null;
+  if (!idToken || !env.googleClientId) throw invalidSocialToken();
   const profile = await fetchJson(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`);
   if (!env.googleClientId || profile.aud !== env.googleClientId ||
       !['accounts.google.com', 'https://accounts.google.com'].includes(profile.iss) ||
-      !profile.sub || !['true', true].includes(profile.email_verified)) {
+      !profile.sub || Number(profile.exp) * 1000 <= Date.now() ||
+      !Number.isFinite(Number(profile.exp)) || !['true', true].includes(profile.email_verified)) {
     const error = new Error('Token Google no pertenece a esta aplicacion');
     error.statusCode = 401;
     throw error;
@@ -80,11 +81,15 @@ async function verifyGoogle({ idToken }) {
 async function verifyFacebook({ accessToken }) {
   if (!accessToken) return null;
   if (!env.facebookAppId || !env.facebookAppSecret) throw invalidSocialToken();
-  const validation = await fetchJson(`https://graph.facebook.com/debug_token?input_token=${encodeURIComponent(accessToken)}&access_token=${encodeURIComponent(env.facebookAppId + '|' + env.facebookAppSecret)}`);
+  const graph = `https://graph.facebook.com/${env.facebookGraphVersion}`;
+  const validation = await fetchJson(`${graph}/debug_token?input_token=${encodeURIComponent(accessToken)}`,
+    { headers: { Authorization: 'Bearer ' + env.facebookAppId + '|' + env.facebookAppSecret } });
   if (!validation.data?.is_valid || String(validation.data.app_id) !== env.facebookAppId || !validation.data.user_id) {
     throw invalidSocialToken();
   }
-  const profile = await fetchJson(`https://graph.facebook.com/me?fields=id,name,email,picture&access_token=${encodeURIComponent(accessToken)}`);
+  const profile = await fetchJson(`${graph}/me?fields=id,name,email,picture`, {
+    headers: { Authorization: 'Bearer ' + accessToken }
+  });
   if (String(profile.id) !== String(validation.data.user_id)) throw invalidSocialToken();
   return {
     providerUserId: profile.id,
@@ -94,46 +99,12 @@ async function verifyFacebook({ accessToken }) {
   };
 }
 
-async function verifyApple({ idToken }) {
-  if (!idToken) return null;
-  const header = jwt.decode(idToken, { complete: true })?.header;
-  if (!env.appleClientId || header?.alg !== 'RS256' || !header.kid) throw invalidSocialToken();
-  let profile;
-  try {
-    const keys = await fetchJson('https://appleid.apple.com/auth/keys');
-    const key = keys.keys.find((candidate) => candidate.kid === header.kid && candidate.kty === 'RSA');
-    if (!key) throw invalidSocialToken();
-    profile = jwt.verify(idToken, crypto.createPublicKey({ key, format: 'jwk' }), {
-      algorithms: ['RS256'], issuer: 'https://appleid.apple.com', audience: env.appleClientId
-    });
-    if (!profile.sub || !Number.isFinite(profile.exp) || !['true', true].includes(profile.email_verified)) throw invalidSocialToken();
-  } catch {
-    throw invalidSocialToken();
-  }
-  return {
-    providerUserId: profile.sub,
-    email: profile.email,
-    name: profile.name || profile.email,
-    avatarUrl: undefined
-  };
-}
-
-async function resolveSocialProfile({ provider, idToken, accessToken, profile }) {
+async function resolveSocialProfile({ provider, idToken, accessToken }) {
   let verifiedProfile = null;
   if (provider === 'google') verifiedProfile = await verifyGoogle({ idToken });
   if (provider === 'facebook') verifiedProfile = await verifyFacebook({ accessToken });
-  if (provider === 'apple') verifiedProfile = await verifyApple({ idToken });
 
-  if (!verifiedProfile && !idToken && !accessToken && env.allowUnverifiedSocialLogin && profile?.email) {
-    verifiedProfile = {
-      providerUserId: profile.providerUserId || profile.email,
-      email: profile.email,
-      name: profile.name || profile.email,
-      avatarUrl: profile.avatarUrl
-    };
-  }
-
-  if (!verifiedProfile?.email) {
+  if (!verifiedProfile?.email || !verifiedProfile.providerUserId) {
     const error = new Error('No se pudo obtener un email verificable del proveedor social');
     error.statusCode = 401;
     throw error;
@@ -155,7 +126,14 @@ async function findOrCreateSocialUser({ provider, socialProfile, role, accountTy
   });
 
   if (!user) {
-    user = await User.findOne({ email: socialProfile.email });
+    const existing = await User.findOne({ email: socialProfile.email });
+    // Google is authoritative for verified Gmail addresses, but not arbitrary email domains.
+    if (existing && provider === 'google' && socialProfile.email.endsWith('@gmail.com') &&
+        existing.role !== 'admin' && !existing.socialAccounts?.some(account => account.provider === provider)) {
+      user = existing;
+    } else if (existing) {
+      throw Object.assign(new Error('Ya existe una cuenta con este correo. Inicia sesion con tu metodo habitual.'), { statusCode: 409 });
+    }
   }
 
   if (!user) {
@@ -224,15 +202,23 @@ exports.me = asyncHandler(async (req, res) => {
   res.json({ user: sanitizeUser(req.user) });
 });
 
+exports.socialProviders = (_req, res) => {
+  res.set('Cache-Control', 'no-store').json({
+    googleClientId: env.googleClientId,
+    facebookAppId: env.facebookAppId && env.facebookAppSecret ? env.facebookAppId : '',
+    facebookGraphVersion: env.facebookGraphVersion
+  });
+};
+
 exports.socialLogin = asyncHandler(async (req, res) => {
-  const { provider, idToken, accessToken, profile, role, accountType } = req.validated.body;
+  const { provider, idToken, accessToken, role, accountType } = req.validated.body;
   if (!SOCIAL_PROVIDERS.includes(provider)) {
     const error = new Error('Proveedor social no soportado');
-    error.statusCode = 400;
+    error.statusCode = 401;
     throw error;
   }
 
-  const socialProfile = await resolveSocialProfile({ provider, idToken, accessToken, profile });
+  const socialProfile = await resolveSocialProfile({ provider, idToken, accessToken });
   const user = await findOrCreateSocialUser({ provider, socialProfile, role, accountType });
   res.json({ token: signToken(user), user: sanitizeUser(user) });
 });

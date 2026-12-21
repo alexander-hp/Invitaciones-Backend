@@ -192,6 +192,52 @@ async function main() {
 
   const fakeApple = jwt.sign({ sub: 'forged', email: owner.email, aud: env.appleClientId }, 'attacker-key');
   await request('/api/auth/social', 'POST', { provider: 'apple', idToken: fakeApple }, null, 401);
+  await request('/api/auth/social', 'POST', { provider: 'facebook', profile: { email: owner.email } }, null, 400);
+  const originalFetch = global.fetch;
+  const previousGoogleId = env.googleClientId;
+  const previousFacebookId = env.facebookAppId;
+  const previousFacebookSecret = env.facebookAppSecret;
+  try {
+    env.googleClientId = 'client-fixture.apps.googleusercontent.com';
+    env.facebookAppId = '12345';
+    env.facebookAppSecret = 'secret-fixture';
+    const config = await request('/api/auth/social/providers');
+    assert.equal(config.googleClientId, env.googleClientId);
+    assert.equal(config.facebookAppId, env.facebookAppId);
+    assert(!JSON.stringify(config).includes(env.facebookAppSecret));
+    let googleProfile = { aud: env.googleClientId, iss: 'https://accounts.google.com',
+      sub: 'google-fixture', email: 'google-fixture@gmail.com', email_verified: 'true',
+      exp: Math.floor(Date.now() / 1000) + 600, name: 'Google Fixture' };
+    let facebookProfile = { id: 'fb-fixture', email: 'facebook-fixture@example.test', name: 'Facebook Fixture' };
+    let facebookAppId = env.facebookAppId;
+    global.fetch = async (url, options) => {
+      if (String(url).startsWith('https://oauth2.googleapis.com/tokeninfo')) return Response.json(googleProfile);
+      if (String(url).includes('graph.facebook.com/') && String(url).includes('/debug_token')) {
+        return Response.json({ data: { is_valid: true, app_id: facebookAppId, user_id: 'fb-fixture' } });
+      }
+      if (String(url).includes('graph.facebook.com/') && String(url).includes('/me?')) return Response.json(facebookProfile);
+      return originalFetch(url, options);
+    };
+    const loginGoogle = () => request('/api/auth/social', 'POST', { provider: 'google', idToken: 'fixture-token' });
+    const google = await loginGoogle();
+    assert.equal((await loginGoogle()).user.id, google.user.id);
+    googleProfile = { ...googleProfile, sub: 'attacker', email: owner.email };
+    await request('/api/auth/social', 'POST', { provider: 'google', idToken: 'fixture-token' }, null, 409);
+    googleProfile = { ...googleProfile, aud: 'wrong-client' };
+    await request('/api/auth/social', 'POST', { provider: 'google', idToken: 'fixture-token' }, null, 401);
+    const fb = await request('/api/auth/social', 'POST', { provider: 'facebook', accessToken: 'fixture-token' });
+    assert.equal(fb.user.email, facebookProfile.email);
+    facebookProfile = { ...facebookProfile, id: 'wrong-id' };
+    await request('/api/auth/social', 'POST', { provider: 'facebook', accessToken: 'fixture-token' }, null, 401);
+    facebookAppId = 'wrong-app';
+    await request('/api/auth/social', 'POST', { provider: 'facebook', accessToken: 'fixture-token' }, null, 401);
+  } finally {
+    global.fetch = originalFetch;
+    env.googleClientId = previousGoogleId;
+    env.facebookAppId = previousFacebookId;
+    env.facebookAppSecret = previousFacebookSecret;
+  }
+  console.log('Real social token contract, account linking and provider discovery: OK');
   const identify = '/api/external/hardening/guest/identify';
   await request(identify, 'POST', { email: guest.email }, null, 401);
   await request(identify, 'POST', { email: guest.email, pin: '9999' }, null, 401);
