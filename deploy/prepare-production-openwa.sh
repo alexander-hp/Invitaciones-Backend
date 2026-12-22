@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 umask 077
+stage=preflight
+trap 'echo "FAIL: OpenWA production setup stage=$stage line=$LINENO" >&2' ERR
 root=/opt/velisse
 release="$root/releases/backend-000ca06"
 project=velisse-production-beta
@@ -16,6 +18,7 @@ if ! docker inspect "$container" >/dev/null 2>&1; then
 fi
 test -e "$root/secrets/openwa-prod.env" || install -m 600 /dev/null "$root/secrets/openwa-prod.env"
 test "$(stat -c %a "$root/secrets/openwa-prod.env")" = 600
+stage=compose-config
 python3 - "$envfile" <<'PY'
 from pathlib import Path
 import sys
@@ -33,10 +36,14 @@ for key, value in expected.items():
         config = config.rstrip('\n') + '\n' + key + '=' + value + '\n'
 p.write_text(config)
 PY
-docker compose -p "$project" --env-file "$envfile" -f "$release/deploy/compose.velisse.yml" --profile whatsapp up -d --no-deps --wait --wait-timeout 120 openwa
+stage=container-start
+docker compose -p "$project" --env-file "$envfile" -f "$release/deploy/compose.velisse.yml" -f "$release/deploy/compose.openwa-provider.yml" --profile whatsapp up -d --no-deps --wait --wait-timeout 120 openwa
+stage=container-isolation
 test "$(docker inspect "$container" --format '{{range .Mounts}}{{if eq .Destination "/app/data"}}{{.Name}}{{end}}{{end}}')" = velisse-production-beta_openwa-data
 test "$(docker port "$container" 2785/tcp)" = 127.0.0.1:2786
+stage=operator-key
 docker exec -i "$container" node - < "$(dirname "$0")/prepare-production-openwa.cjs"
+stage=caddy-config
 candidate=$(mktemp /etc/caddy/Caddyfile.openwa-prod.XXXXXX)
 trap 'rm -f "$candidate"' EXIT
 cp -p /etc/caddy/Caddyfile "$candidate"
@@ -63,6 +70,7 @@ PY
 # The service already has the operator allowlist configured. Preserve it when
 # validating by adapting only through the existing service environment.
 if ! cmp -s "$candidate" /etc/caddy/Caddyfile; then
+  stage=caddy-validation
   python3 - "$candidate" <<'PY'
 import subprocess
 import sys
@@ -77,12 +85,14 @@ PY
   test ! -e "$backup"
   cp -p /etc/caddy/Caddyfile "$backup"
   cp -p "$candidate" /etc/caddy/Caddyfile
+  stage=caddy-reload
   if ! systemctl reload caddy; then
     cp -p "$backup" /etc/caddy/Caddyfile
     systemctl reload caddy
     exit 1
   fi
 fi
+stage=api-readiness
 for port in 4000 4001; do
   curl --fail --silent "http://127.0.0.1:$port/ready" | python3 -c 'import json,sys; assert json.load(sys.stdin)["ok"] is True'
 done

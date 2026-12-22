@@ -4,7 +4,7 @@
 
 - Protected production beta: backend `000ca06`, frontend `d379595`, Node 22.24, Atlas `velisse_prod`, independent SMTP/media credentials, readiness and operations monitoring. Staging remains separate (`24d1b3a`). The public `velisse.kyndrasoft.com` distribution serves the landing and privacy/deletion pages; do not overwrite them during SPA deployment.
 - Visual editor save/reopen/publication, responsive comparison, public RSVP, media upload/read, direct S3 denial, email consent/opt-out, persistent quotas, duplicate protection and SES simulator acceptance verified. Restored populated production database backup into isolated MongoDB: 29 collections, 614 documents, 169 indexes. Short read-only beta test: 245 requests, zero errors, 10 RPS p99 371 ms. Previous local mixed and staging soak tests are separate; these results do not establish production concurrency capacity or SLA.
-- Eight CloudWatch alarms OK, SNS email confirmed. Lightsail email still `PendingVerification`; it requires independent operator confirmation.
+- All 15 Velisse CloudWatch alarms OK on the latest AWS check (including 8 operations metrics, SES feedback/rates and staging CloudFront). SNS email confirmed. Lightsail email was last confirmed `PendingVerification`; it requires independent operator confirmation.
 
 ## Catalog correction accepted
 
@@ -20,8 +20,8 @@ Synthetic fixture cleanup remains pending after acceptance. Verify exact owner e
 | --- | --- | --- |
 | Stripe Live | Account activation incomplete, business type requested | Owner completes legal/tax/business verification. Then verify live product/price catalog, webhook signatures and one authorized checkout/refund. Never use test credentials in live configuration. |
 | Facebook | Excluded from launch by owner | Keep disabled. No Meta verification required for this release. |
-| Google | Staging login verified; production config disabled | Create an independent production project/client with allowed HTTPS origins; complete login and account-linking test. Existing project is `velisse-auth-test`; do not alter unrelated projects. |
-| WhatsApp | Owner now has number; application provider disabled | Production dashboard DNS created. HTTPS/session provisioning not yet verified. Link approved number via restricted dashboard, test allowed recipient, pass media and fallback before enabling plan benefits. |
+| Google | Staging login verified; production project `velisse-auth-production` created | OAuth form prepared with external audience and support contact. Await owner approval of Google's API Services User Data Policy; create web client for beta and final HTTPS origins, configure public client ID, test login. No billing enabled; no change to `velisse-auth-test`. |
+| WhatsApp | Owner has number; application provider disabled | Uploaded ZIP verified in S3, setup command submitted. Public TLS still fails; no confirmed production operator key yet. Owner-assisted SSH diagnosis required. After provisioning, link approved number, confirm session recovery after restart, test allowed recipient, pass media and fallback before activating. |
 | SES | Approved and simulator-restricted | Before lifting restriction, confirm controlled real-send launch, keep opt-out/feedback/quotas on, set conservative daily caps, monitor bounce/complaint rate. No broad send on the previous one-message pilot approval. |
 | Recovery | Populated Mongo restore passed | Continue routine restore drills, verify independent media-object and configuration recovery. Daily logical backups of the Atlas shared tier are not point-in-time guaranteed. |
 | Public launch | Still IP restricted | Operator selects Free-only limited rollout or paid launch after required providers. Disable/hide unavailable purchase, OAuth and WhatsApp actions; do not promise their availability. |

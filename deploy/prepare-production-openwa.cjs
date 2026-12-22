@@ -34,7 +34,8 @@ async function main() {
     key = operator.apiKey;
     fs.writeFileSync(operatorPath, key + '\n', { mode: 0o600, flag: 'wx' });
   }
-  assert.equal((await request('/auth/validate', 'POST', undefined, key)).role, 'operator');
+  const validated = await request('/auth/validate', 'POST', undefined, key);
+  assert(validated.valid && validated.role === 'operator', 'Operator key validation failed');
   const visible = await request('/sessions', 'GET', undefined, key);
   assert(visible.length === 1 && visible[0].id === session.id);
   const adminOnly = await fetch(base + '/auth/api-keys', { headers: { 'X-API-Key': key } });
