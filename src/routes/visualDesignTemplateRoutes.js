@@ -22,7 +22,7 @@ const templateBody = z.object({
   passDesign: z.any().optional(),
   accessScreen: z.any().optional(),
   tags: z.array(z.string().max(50)).max(20).optional()
-}).passthrough();
+}).strip();
 
 // Public / Community Catalog routes
 router.get('/catalog', optionalAuth, controller.catalog);

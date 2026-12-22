@@ -4,7 +4,7 @@ const Invitation = require('../models/Invitation');
 const Event = require('../models/Event');
 const Payment = require('../models/Payment');
 const SystemSetting = require('../models/SystemSetting');
-const { getPlanDefinition } = require('../config/plans');
+const mongoose = require('mongoose');
 const asyncHandler = require('../utils/asyncHandler');
 
 async function resolveEventPaymentAmount(event) {
@@ -22,11 +22,9 @@ async function resolveEventPaymentAmount(event) {
       eventPlan: event.plan || latestPayment.package || 'free'
     };
   }
-  const planDef = getPlanDefinition(event.plan);
-  const fallbackAmount = planDef && planDef.key !== 'free' && planDef.amount > 0 ? planDef.amount : 0;
   return {
     payment: null,
-    eventPaidAmount: fallbackAmount,
+    eventPaidAmount: 0,
     currency: 'mxn',
     eventPlan: event.plan || 'free'
   };
@@ -40,6 +38,7 @@ async function recordPublishedTemplateUsage({ invitation, event }) {
 
   const template = await VisualDesignTemplate.findById(invitation.sourceVisualTemplate).lean();
   const meta = invitation.sourceVisualTemplateMeta || {};
+  if (template?.systemKey) return null;
   const templateAuthor = template?.owner || meta.authorId;
   if (!templateAuthor) return null;
 
@@ -102,11 +101,11 @@ const SEED_TEMPLATES = [
     thumbnailUrl: 'assets/templates/palazzo-orangerie/garden-portrait.webp',
     isPublic: true,
     status: 'featured',
-    authorRewardPercent: 5,
+    authorRewardPercent: 0,
     includesInvitation: true,
     includesPass: true,
     includesAccess: true,
-    usageCount: 238,
+    usageCount: 0,
     tags: ['Boda', 'Argon', 'Oro Viejo', 'Elegante', 'Pase VIP'],
     design: {
       version: 1,
@@ -249,7 +248,7 @@ const SEED_TEMPLATES = [
   },
   {
     name: 'Mis XV Borgoña Real',
-    authorName: 'Camila Designs · Creadora VIP',
+    authorName: 'Velisse Studio · Oficial',
     eventType: 'xv',
     category: 'xv',
     description: 'Terciopelo borgoña profundo, perlas, rosas 3D, caligrafía Great Vibes y tarjeta de pase con código QR personalizado.',
@@ -257,11 +256,11 @@ const SEED_TEMPLATES = [
     thumbnailUrl: 'assets/templates/xv-burgundy/portrait.jpg',
     isPublic: true,
     status: 'featured',
-    authorRewardPercent: 5,
+    authorRewardPercent: 0,
     includesInvitation: true,
     includesPass: true,
     includesAccess: true,
-    usageCount: 184,
+    usageCount: 0,
     tags: ['XV Años', 'Borgoña', 'Princesa', 'Gala', 'Pase VIP'],
     design: {
       version: 1,
@@ -397,7 +396,7 @@ const SEED_TEMPLATES = [
   },
   {
     name: 'Bautizo & Baby Shower Celestial',
-    authorName: 'Ana Sofía · Creadora Destacada',
+    authorName: 'Velisse Studio · Oficial',
     eventType: 'bautizo',
     category: 'bautizo',
     description: 'Tonos pasteles suaves, tipografía tierna, icono de angelito/bebé, código QR de acceso y confirmación digital.',
@@ -405,11 +404,11 @@ const SEED_TEMPLATES = [
     thumbnailUrl: 'assets/templates/palazzo-orangerie/villa-painting.png',
     isPublic: true,
     status: 'featured',
-    authorRewardPercent: 5,
+    authorRewardPercent: 0,
     includesInvitation: true,
     includesPass: true,
     includesAccess: true,
-    usageCount: 112,
+    usageCount: 0,
     tags: ['Bautizo', 'Baby Shower', 'Celestial', 'Pastel', 'Pase VIP'],
     design: {
       version: 1,
@@ -537,19 +536,19 @@ const SEED_TEMPLATES = [
   }
 ];
 
-async function ensureSeedTemplates(ownerId) {
-  try {
-    const count = await VisualDesignTemplate.countDocuments({ isPublic: true });
-    if (count < 2 && ownerId) {
-      for (const t of SEED_TEMPLATES) {
-        const exists = await VisualDesignTemplate.findOne({ name: t.name });
-        if (!exists) {
-          await VisualDesignTemplate.create({ ...t, owner: ownerId });
-        }
-      }
+const SEED_KEYS = ['villa-orangerie', 'xv-burgundy', 'baby-celestial'];
+
+async function ensureSeedTemplates() {
+  await VisualDesignTemplate.init();
+  const existing = await VisualDesignTemplate.distinct('systemKey', { systemKey: { $in: SEED_KEYS } });
+  for (const [index, template] of SEED_TEMPLATES.entries()) {
+    const systemKey = SEED_KEYS[index];
+    if (existing.includes(systemKey)) continue;
+    try {
+      await VisualDesignTemplate.updateOne({ systemKey }, { $setOnInsert: { ...template, systemKey } }, { upsert: true });
+    } catch (error) {
+      if (error.code !== 11000) throw error;
     }
-  } catch (err) {
-    // Non-blocking
   }
 }
 
@@ -564,12 +563,12 @@ exports.catalog = asyncHandler(async (req, res) => {
     status: { $in: ['published', 'featured'] }
   };
 
-  if (eventType && eventType !== 'all') {
+  if (typeof eventType === 'string' && eventType !== 'all') {
     query.eventType = eventType;
   }
 
-  if (search && search.trim()) {
-    const rx = new RegExp(search.trim(), 'i');
+  if (typeof search === 'string' && search.trim()) {
+    const rx = new RegExp(String(search).trim().slice(0, 120).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
     query.$or = [
       { name: rx },
       { description: rx },
@@ -591,26 +590,11 @@ exports.catalog = asyncHandler(async (req, res) => {
   if (sort === 'newest') sortCriteria = { createdAt: -1 };
   if (sort === 'name') sortCriteria = { name: 1 };
 
-  let templates = await VisualDesignTemplate.find(query)
+  await ensureSeedTemplates();
+  const templates = await VisualDesignTemplate.find(query)
     .sort(sortCriteria)
-    .limit(Number(limit))
+    .limit(Math.max(1, Math.min(100, Math.floor(Number(limit) || 40))))
     .lean();
-
-  // If no public templates exist in DB yet, auto-seed with owner or return virtual seed templates
-  if (templates.length === 0 && (!search || search.trim() === '')) {
-    if (req.user?._id) {
-      await ensureSeedTemplates(req.user._id);
-      templates = await VisualDesignTemplate.find(query).sort(sortCriteria).limit(Number(limit)).lean();
-    }
-    if (templates.length === 0) {
-      templates = SEED_TEMPLATES.map((st, i) => ({
-        ...st,
-        _id: `seed-tpl-${i + 1}`,
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString()
-      }));
-    }
-  }
 
   res.json({
     templates,
@@ -626,7 +610,7 @@ exports.catalog = asyncHandler(async (req, res) => {
  * User's own templates
  */
 exports.list = asyncHandler(async (req, res) => {
-  const templates = await VisualDesignTemplate.find({ owner: req.user._id }).sort('-updatedAt');
+  const templates = await VisualDesignTemplate.find({ owner: req.user._id, systemKey: { $exists: false } }).sort('-updatedAt');
   res.json({ templates });
 });
 
@@ -634,7 +618,7 @@ exports.list = asyncHandler(async (req, res) => {
  * Publish or create a template
  */
 exports.create = asyncHandler(async (req, res) => {
-  const body = req.validated?.body || req.body;
+  const body = req.validated.body;
   const owner = req.user._id;
   const authorName = body.authorName?.trim() || req.user.name || 'Creador de la Comunidad';
 
@@ -667,7 +651,7 @@ exports.create = asyncHandler(async (req, res) => {
       : [body.eventType || 'evento', 'plantilla', 'velisse']
   };
 
-  const existing = await VisualDesignTemplate.findOne({ owner, name: body.name.trim() });
+  const existing = await VisualDesignTemplate.findOne({ owner, name: body.name.trim(), systemKey: { $exists: false } });
   if (existing) {
     Object.assign(existing, templatePayload);
     existing.status = status;
@@ -697,14 +681,20 @@ exports.useTemplate = asyncHandler(async (req, res) => {
   const { invitationId, eventId } = req.body || {};
   let template = null;
   if (!id.startsWith('seed-tpl-')) {
-    template = await VisualDesignTemplate.findByIdAndUpdate(
-      id,
+    if (!mongoose.isValidObjectId(id)) return res.status(404).json({ message: 'Plantilla no encontrada' });
+    const publicFilter = { isPublic: true, status: { $in: ['published', 'featured'] } };
+    const accessFilter = req.user?._id ? { $or: [publicFilter, { owner: req.user._id }] } : publicFilter;
+    template = await VisualDesignTemplate.findOneAndUpdate(
+      { _id: id, ...accessFilter },
       { $inc: { usageCount: 1 } },
       { new: true }
     );
   } else {
     const idx = parseInt(id.replace('seed-tpl-', ''), 10) - 1;
-    template = SEED_TEMPLATES[idx] || SEED_TEMPLATES[0];
+    if (Number.isInteger(idx) && id === `seed-tpl-${idx + 1}` && SEED_KEYS[idx]) {
+      await ensureSeedTemplates();
+      template = await VisualDesignTemplate.findOneAndUpdate({ systemKey: SEED_KEYS[idx], isPublic: true, status: { $in: ['published', 'featured'] } }, { $inc: { usageCount: 1 } }, { new: true });
+    }
   }
 
   if (!template) {
@@ -714,14 +704,14 @@ exports.useTemplate = asyncHandler(async (req, res) => {
   }
 
   // Link this community template to the user's invitation so we can track when the event is published
-  if (!id.startsWith('seed-tpl-') && req.user?._id && (invitationId || eventId)) {
+  if (req.user?._id && (invitationId || eventId)) {
     try {
       const invQuery = invitationId
         ? { _id: invitationId, owner: req.user._id }
         : { event: eventId, owner: req.user._id };
       const invitation = await Invitation.findOneAndUpdate(
         invQuery,
-        {
+        template.systemKey ? { $unset: { sourceVisualTemplate: 1, sourceVisualTemplateMeta: 1 } } : {
           $set: {
             sourceVisualTemplate: template._id,
             sourceVisualTemplateMeta: {
@@ -745,7 +735,7 @@ exports.useTemplate = asyncHandler(async (req, res) => {
 
   res.json({
     template,
-    rewardNotice: `Esta plantilla otorga ${template.authorRewardPercent ?? 5}% de comisión a ${template.authorName || 'el creador'}.`
+    rewardNotice: template.systemKey ? 'Plantilla del catálogo oficial, sin comisión comunitaria.' : `Esta plantilla otorga ${template.authorRewardPercent ?? 5}% de comisión a ${template.authorName || 'el creador'}.`
   });
 });
 
@@ -753,17 +743,21 @@ exports.useTemplate = asyncHandler(async (req, res) => {
  * Update personal template
  */
 exports.update = asyncHandler(async (req, res) => {
-  const body = req.validated?.body || req.body;
-  const template = await VisualDesignTemplate.findOneAndUpdate(
-    { _id: req.params.id, owner: req.user._id },
-    body,
-    { new: true, runValidators: true }
-  );
+  const body = { ...req.validated.body };
+  delete body.authorRewardPercent;
+  const filter = { _id: req.params.id, owner: req.user._id, systemKey: { $exists: false } };
+  const template = await VisualDesignTemplate.findOne(filter);
   if (!template) {
     const error = new Error('Plantilla visual no encontrada');
     error.statusCode = 404;
     throw error;
   }
+  const wasPublic = template.isPublic || template.status === 'pending';
+  const wantsPublic = body.isPublic ?? wasPublic;
+  const setting = await SystemSetting.findOne({ key: 'autoApproveTemplates' });
+  const approved = req.user.role === 'admin' || setting === null || Boolean(setting.value);
+  Object.assign(template, body, { status: wantsPublic ? (approved ? 'published' : 'pending') : 'draft', isPublic: wantsPublic && approved });
+  await template.save();
   res.json({ template });
 });
 
@@ -771,7 +765,7 @@ exports.update = asyncHandler(async (req, res) => {
  * Delete personal template
  */
 exports.remove = asyncHandler(async (req, res) => {
-  const template = await VisualDesignTemplate.findOneAndDelete({ _id: req.params.id, owner: req.user._id });
+  const template = await VisualDesignTemplate.findOneAndDelete({ _id: req.params.id, owner: req.user._id, systemKey: { $exists: false } });
   if (!template) {
     const error = new Error('Plantilla visual no encontrada');
     error.statusCode = 404;

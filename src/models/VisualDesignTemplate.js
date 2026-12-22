@@ -1,7 +1,8 @@
 const mongoose = require('mongoose');
 
 const visualDesignTemplateSchema = new mongoose.Schema({
-  owner: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+  owner: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: function () { return !this.systemKey; }, index: true },
+  systemKey: { type: String, unique: true, sparse: true },
   authorName: { type: String, trim: true, default: 'Creador de la Comunidad' },
   name: { type: String, required: true, trim: true, maxlength: 120 },
   eventType: { type: String, trim: true, default: 'otro', index: true },
