@@ -1,0 +1,20 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": "ses:SendRawEmail",
+      "Resource": [
+        "arn:aws:ses:us-east-1:206004621859:identity/mail.velisse.kyndrasoft.com",
+        "arn:aws:ses:us-east-1:206004621859:configuration-set/velisse-transactional"
+      ],
+      "Condition": {
+        "StringEquals": {"ses:FromAddress": "invitaciones@mail.velisse.kyndrasoft.com"},
+        "ForAllValues:StringEquals": {
+          "ses:Recipients": ["success@simulator.amazonses.com", "bounce@simulator.amazonses.com", "complaint@simulator.amazonses.com", "soporte@kyndrasoft.com"]
+        },
+        "Null": {"ses:Recipients": "false"}
+      }
+    }
+  ]
+}
