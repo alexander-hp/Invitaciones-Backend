@@ -77,6 +77,7 @@ async function phase(parallel, seconds) {
       } catch { errors[kind + ':network'] = (errors[kind + ':network'] || 0) + 1; }
     }));
     await delay(Math.max(0, 1000 - (performance.now() - then)));
+    if ((batch + 1) % 60 === 0) console.log('PROGRESS', JSON.stringify({ parallel, seconds: batch + 1, requests: seq, errors }));
     if (Object.keys(errors).some(k => k.endsWith(':429') || k.endsWith(':503')) ||
       Object.values(errors).reduce((a, b) => a + b, 0) > 5) break;
   }
@@ -100,8 +101,9 @@ async function main() {
   assert.equal(mongoose.connection.name, 'velisse_staging');
   console.log('RUN', run, 'designBytes', Buffer.byteLength(JSON.stringify(design)));
   await seed();
-  // Keep the total per-IP requests below the actual production limiter.
-  for (const [parallel, seconds] of [[2, 15], [5, 20], [10, 20], [1, 120]]) await phase(parallel, seconds);
+  // The long run stays below the per-IP quota over each 15-minute window.
+  const phases = process.argv.includes('--soak') ? [[1, 1800], [10, 20]] : [[2, 15], [5, 20], [10, 20], [1, 120]];
+  for (const [parallel, seconds] of phases) await phase(parallel, seconds);
   const duplicates = await Rsvp.aggregate([{ $match: { event: { $in: events.map(id => new mongoose.Types.ObjectId(id)) } } },
     { $group: { _id: { event: '$event', email: '$emailNormalized' }, n: { $sum: 1 } } }, { $match: { n: { $gt: 1 } } }]);
   assert.equal(duplicates.length, 0);

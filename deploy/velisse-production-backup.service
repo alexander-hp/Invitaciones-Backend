@@ -1,0 +1,12 @@
+[Unit]
+Description=Velisse production encrypted external backup
+After=docker.service network-online.target
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/velisse/daily-production-backup.sh
+UMask=0077
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=15min

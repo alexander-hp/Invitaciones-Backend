@@ -114,3 +114,62 @@ monitor capacity, and upgrade only based on observed demand and recovery
 requirements. Separate production backup and live credentials, SES out of
 sandbox with consent/bounce handling, Stripe Live onboarding, and controlled
 rollout remain pending. Facebook and WhatsApp can remain disabled for beta.
+
+## Follow-up: 30-minute soak (2026-12-22)
+
+Run `e6330e53a9b2`, same deployed image and isolated staging dataset.
+
+| Target RPS | Period | Requests | p95 ms | p99 ms | Failures |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 30 min | 1800 | 52 | 113 | 0 |
+| 10 | 20 s | 200 | 192 | 239 | 0 |
+
+No duplicate RSVP groups; fixture cleanup completed and API readiness
+returned 200. All staging containers healthy. Observed peak API memory
+221.1 MiB, sampled CPU 31.89%, minimum host available memory 2,469,116 kB.
+Lightsail burst credit percentage increased from 33.75% to 35.42%.
+These are sampled metrics, not absolute peaks or an availability SLA.
+
+Five parallel editors also exercised 10 signed PNG uploads (1200 x 900,
+62,454 bytes), draft isolation, publication and public media retrieval.
+All passed, including authenticated byte comparison and anonymous direct
+S3 access denial; all 10 test keys deleted. This is an API/storage test,
+not a full browser rendering or CDN throughput benchmark.
+
+An independent concurrency probe revealed overselling: three of five
+simultaneous confirmations succeeded for one seat. The branch fixes this
+with a shared transactional write on the invitation before reading
+capacity and saving a response. Regression test passed both standalone
+development MongoDB and an isolated MongoDB replica set (one 201 and
+four 409 responses; released seat reusable; mixed RSVP endpoints safe).
+The corrected image still needs remote deployment and repeat validation.
+
+## Independent backups
+
+Staging encrypted S3 archive was retrieved, checksum verified, decrypted
+using its recovery key, re-encrypted for temporary transfer, and restored
+in an isolated MongoDB 8 container. 27 collections, 449 documents, 162
+indexes, zero failed restores. Temporary recovery resources removed.
+
+Production has a distinct private, versioned bucket and recovery KMS key,
+separate writer principal limited to PutObject under daily/, and a 30-day
+lifecycle (noncurrent versions 7 days). The Lightsail host has only the
+public recovery certificate and encrypted writer credential, not the
+private recovery key. The latter is held independently in SSM SecureString.
+The systemd timer runs daily near 10:00 UTC, separately from staging.
+Two production snapshots uploaded successfully; latest SHA-256 matched
+and the archive decrypted and passed gzip integrity validation in CloudShell.
+The database was empty, so a populated production restore drill remains.
+
+## SES follow-up
+
+Inbox delivery confirmed by account owner. Consent control, event-level
+opt-out and global bounce/complaint suppression tested locally; the
+frontend presents an explicit authorization checkbox. Production SES
+requires consent regardless of the optional development flag.
+SNS topic, encrypted SQS queue and dead-letter queue created in us-east-1,
+with SES publishing restricted to the existing configuration set and
+queue delivery restricted to that topic. Official SES simulator sends
+accepted; permanent bounce and complaint observed in the queue.
+See `ses-feedback-runbook.md` for the remaining deployment gates.
+Production access remains disabled.
