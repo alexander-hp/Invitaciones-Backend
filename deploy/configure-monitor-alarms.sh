@@ -4,7 +4,7 @@ export AWS_DEFAULT_REGION=us-east-1 AWS_PAGER=''
 account=$(aws sts get-caller-identity --query Account --output text)
 test "$account" = 206004621859
 topic=arn:aws:sns:us-east-1:$account:velisse-operations-alerts
-for spec in 'StagingReady:LessThanThreshold:1:2' 'MemoryUsedPercent:GreaterThanOrEqualToThreshold:85:2' \
+for spec in 'StagingReady:LessThanThreshold:1:2' 'ProductionReady:LessThanThreshold:1:2' 'MemoryUsedPercent:GreaterThanOrEqualToThreshold:85:2' \
   'DiskUsedPercent:GreaterThanOrEqualToThreshold:80:2' 'StagingFeedbackHealthy:LessThanThreshold:1:2' \
   'ProductionFeedbackHealthy:LessThanThreshold:1:2' \
   'StagingBackupAgeHours:GreaterThanOrEqualToThreshold:30:2' 'ProductionBackupAgeHours:GreaterThanOrEqualToThreshold:30:2'; do

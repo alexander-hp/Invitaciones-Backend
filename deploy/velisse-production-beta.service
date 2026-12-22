@@ -1,0 +1,16 @@
+[Unit]
+Description=Velisse isolated production beta API (no live providers)
+After=docker.service network-online.target
+Requires=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/opt/velisse/run-production-beta.sh
+ExecStop=/usr/bin/docker stop -t 35 velisse-production-beta-api-1
+UMask=0077
+TimeoutStartSec=180
+TimeoutStopSec=45
+
+[Install]
+WantedBy=multi-user.target

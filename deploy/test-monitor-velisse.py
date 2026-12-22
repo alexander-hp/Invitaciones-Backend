@@ -13,6 +13,14 @@ class MonitorTests(unittest.TestCase):
     def test_memory(self):
         self.assertAlmostEqual(monitor.memory_used('MemTotal: 4000 kB\nMemAvailable: 3000 kB\n'), 25)
 
+    def test_readiness_isolated_ports(self):
+        with patch.object(monitor, 'execute', side_effect=['{"ok":true}', '{"ok":false}', RuntimeError()]) as execute:
+            self.assertEqual(monitor.api_ready(4000), 1)
+            self.assertEqual(monitor.api_ready(4001), 0)
+            self.assertEqual(monitor.api_ready(4000), 0)
+        self.assertEqual(execute.call_args_list[0].args[0][-1], 'http://127.0.0.1:4000/ready')
+        self.assertEqual(execute.call_args_list[1].args[0][-1], 'http://127.0.0.1:4001/ready')
+
     def test_feedback(self):
         props = {'Result': 'success', 'ExecMainStatus': '0', 'ExecMainExitTimestampMonotonic': '900000000'}
         self.assertEqual(monitor.feedback_healthy(props, True, 1000), 1)
@@ -20,6 +28,9 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(monitor.feedback_healthy(props, False, 1000), 0)
         self.assertEqual(monitor.feedback_healthy({**props, 'Result': 'exit-code'}, True, 1000), 0)
         self.assertEqual(monitor.feedback_healthy(props, True, 899), 0)
+        running = {**props, 'ActiveState': 'activating', 'ExecMainStartTimestampMonotonic': '990000000', 'ExecMainExitTimestampMonotonic': '0'}
+        self.assertEqual(monitor.feedback_healthy(running, True, 1000), 1)
+        self.assertEqual(monitor.feedback_healthy(running, True, 1171), 0)
 
     def test_backup(self):
         xml = '''<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><IsTruncated>false</IsTruncated>

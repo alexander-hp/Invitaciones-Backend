@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Publish bounded, non-sensitive instance and staging health metrics."""
+"""Publish bounded, non-sensitive instance and API health metrics."""
 import datetime as dt
 import json
 import os
@@ -61,18 +61,24 @@ def memory_used(text):
 def feedback_healthy(props, timer_active, monotonic_seconds):
     if not timer_active or props.get('Result') != 'success' or props.get('ExecMainStatus') != '0':
         return 0
+    if props.get('ActiveState') == 'activating':
+        started = int(props.get('ExecMainStartTimestampMonotonic', '0')) / 1e6
+        return int(started > 0 and 0 <= monotonic_seconds - started <= 180)
     last = int(props.get('ExecMainExitTimestampMonotonic', '0')) / 1e6
     # Missing, stale or future completion is unhealthy even if Result=success.
     return int(last > 0 and 0 <= monotonic_seconds - last <= 300)
 
 
-def collect():
-    vals = {}
+def api_ready(port):
     try:
-        vals['StagingReady'] = int(json.loads(execute(['curl', '-fsS', '--max-time', '5',
-                                                         'http://127.0.0.1:4001/ready']))['ok'] is True)
+        return int(json.loads(execute(['curl', '-fsS', '--max-time', '5',
+                                       f'http://127.0.0.1:{port}/ready']))['ok'] is True)
     except Exception:
-        vals['StagingReady'] = 0
+        return 0
+
+
+def collect():
+    vals = {'StagingReady': api_ready(4001), 'ProductionReady': api_ready(4000)}
     vals['MemoryUsedPercent'] = memory_used(Path('/proc/meminfo').read_text())
     fs = os.statvfs('/')
     vals['DiskUsedPercent'] = 100 * (1 - fs.f_bavail / fs.f_blocks)
@@ -81,7 +87,8 @@ def collect():
         unit = f'velisse-{environment}-ses-feedback'
         try:
             props = dict(line.split('=', 1) for line in execute(['systemctl', 'show', unit + '.service',
-                         '-p', 'Result', '-p', 'ExecMainStatus', '-p', 'ExecMainExitTimestampMonotonic']).splitlines())
+                         '-p', 'Result', '-p', 'ExecMainStatus', '-p', 'ExecMainExitTimestampMonotonic',
+                         '-p', 'ActiveState', '-p', 'ExecMainStartTimestampMonotonic']).splitlines())
             timer = execute(['systemctl', 'is-active', unit + '.timer']).strip() == 'active'
             vals[metric] = feedback_healthy(props, timer, time.monotonic())
         except Exception:
