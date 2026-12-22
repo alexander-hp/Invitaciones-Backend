@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="1040" viewBox="0 0 1280 1040" role="img" aria-labelledby="title desc">
+  <title id="title">Velisse: arquitectura de staging y produccion beta</title>
+  <desc id="desc">Diagrama de dos entornos aislados en una instancia Lightsail compartida, con CDN, bases de datos, multimedia, proveedores y respaldos independientes.</desc>
+  <defs>
+    <style>
+      text{font-family:Arial,sans-serif;fill:#18262c} .h{font-size:29px;font-weight:700} .sub{font-size:14px;fill:#57666d} .lane{font-size:18px;font-weight:700} .name{font-size:15px;font-weight:700} .detail{font-size:12px;fill:#4c5e67} .small{font-size:11px;fill:#4c5e67} .box{fill:#fff;stroke:#cbd6dc;stroke-width:1.2} .line{stroke:#6a8793;stroke-width:1.5;fill:none;marker-end:url(#arrow)} .pending{stroke:#bd8d42;stroke-width:1.5;stroke-dasharray:5 4;fill:#fffaf0} .label{font-size:12px;font-weight:700} .stage{fill:#236188} .prod{fill:#176c50}
+    </style>
+    <marker id="arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0 0 L7 3.5 L0 7z" fill="#6a8793"/></marker>
+  </defs>
+  <rect width="1280" height="1040" fill="#f5f7f8"/>
+  <text x="32" y="48" class="h">Velisse | Arquitectura actual</text>
+  <text x="32" y="74" class="sub">22 dic 2026 · AWS us-east-1 · Produccion beta protegida, no lanzamiento publico</text>
+  <rect x="945" y="24" width="303" height="59" rx="6" fill="#fff" stroke="#d4dadd"/>
+  <circle cx="963" cy="43" r="5" fill="#176c50"/><text x="976" y="47" class="small">Operativo / comprobado</text>
+  <rect x="958" y="57" width="10" height="10" class="pending"/><text x="976" y="66" class="small">Pendiente o sin activacion real</text>
+  <rect x="32" y="101" width="1216" height="62" rx="7" class="box"/>
+  <text x="52" y="124" class="name">Navegadores · Organizadores e invitados</text>
+  <text x="52" y="146" class="detail">GoDaddy DNS · HTTPS · CloudFront · Acceso beta/staging limitado a IP autorizada</text>
+  <text x="955" y="124" class="name">Sitio legal independiente</text><text x="955" y="146" class="detail">velisse.kyndrasoft.com · S3 + CDN</text>
+  <rect x="32" y="187" width="590" height="365" rx="8" fill="#eaf3f8" stroke="#b9d4e2"/>
+  <rect x="658" y="187" width="590" height="365" rx="8" fill="#eaf5ef" stroke="#b7d9c8"/>
+  <text x="52" y="215" class="lane stage">STAGING · Pruebas</text>
+  <text x="678" y="215" class="lane prod">PRODUCCION · Beta</text>
+  <path d="M327 163 V231" class="line"/><path d="M953 163 V231" class="line"/>
+  <rect x="52" y="232" width="550" height="81" rx="6" class="box"/>
+  <text x="68" y="254" class="name">CloudFront + S3 web privado (OAC)</text>
+  <text x="68" y="274" class="detail">d3rcpqu85e5dwp.cloudfront.net</text>
+  <text x="68" y="294" class="detail">Angular · kyndrasoft-velisse-staging-web</text>
+  <rect x="678" y="232" width="550" height="81" rx="6" class="box"/>
+  <text x="694" y="254" class="name">CloudFront + S3 web privado (OAC)</text>
+  <text x="694" y="274" class="detail">d3qkhrbm36g9qm.cloudfront.net</text>
+  <text x="694" y="294" class="detail">Angular d379595 · kyndrasoft-velisse-prod-beta-web</text>
+  <path d="M327 313 V343" class="line"/><path d="M953 313 V343" class="line"/>
+  <rect x="44" y="335" width="1192" height="211" rx="7" fill="#fff" stroke="#9daeb5" stroke-width="1.5"/>
+  <text x="640" y="360" text-anchor="middle" class="name">AWS Lightsail compartida · velisse-prod · 2 vCPU / 4 GB RAM</text>
+  <text x="640" y="380" text-anchor="middle" class="detail">Caddy HTTPS / validacion origen CDN · Docker y systemd · Puertos internos, credenciales separadas</text>
+  <rect x="62" y="396" width="532" height="71" rx="5" fill="#f2f8fc" stroke="#b9d4e2"/>
+  <text x="78" y="419" class="name">API Express · Node.js · 24d1b3a</text>
+  <text x="78" y="440" class="detail">Loopback 4001 · red y usuario Atlas de staging</text>
+  <text x="78" y="455" class="small">Google test · Stripe Test · Mailpit</text>
+  <rect x="686" y="396" width="532" height="71" rx="5" fill="#f1f8f4" stroke="#b7d9c8"/>
+  <text x="702" y="419" class="name">API Express · Node.js · 000ca06</text>
+  <text x="702" y="440" class="detail">Loopback 4000 · red y usuario Atlas de produccion</text>
+  <text x="702" y="455" class="small">Cuotas, catalogo corregido, consentimiento, media S3</text>
+  <rect x="62" y="477" width="532" height="51" rx="5" class="box"/>
+  <text x="78" y="497" class="name">OpenWA staging · puerto 2785</text><text x="78" y="515" class="detail">Panel privado · QA sin telefono · envio desactivado</text>
+  <rect x="686" y="477" width="532" height="51" rx="5" class="pending"/>
+  <text x="702" y="497" class="name">OpenWA produccion · puerto 2786 previsto</text><text x="702" y="515" class="detail">DNS creado · TLS/sesion pendientes de verificar · volumen propio</text>
+  <text x="32" y="583" class="lane stage">Datos e integraciones de prueba</text>
+  <text x="658" y="583" class="lane prod">Datos e integraciones de produccion</text>
+  <path d="M164 546 V604" class="line"/><path d="M472 546 V604" class="line"/><path d="M790 546 V604" class="line"/><path d="M1098 546 V604" class="line"/>
+  <rect x="32" y="605" width="285" height="84" rx="6" class="box"/>
+  <text x="48" y="629" class="name">MongoDB Atlas</text><text x="48" y="650" class="detail">Cluster de pruebas · datos aislados</text><text x="48" y="671" class="detail">Credencial exclusiva</text>
+  <rect x="337" y="605" width="285" height="84" rx="6" class="box"/>
+  <text x="353" y="629" class="name">S3 multimedia privado</text><text x="353" y="650" class="detail">kyndrasoft-velisse-staging-media</text><text x="353" y="671" class="detail">Carga firmada · lectura CDN</text>
+  <rect x="658" y="605" width="285" height="84" rx="6" class="box"/>
+  <text x="674" y="629" class="name">MongoDB Atlas</text><text x="674" y="650" class="detail">Cluster velisse-prod · velisse_prod</text><text x="674" y="671" class="detail">Credencial exclusiva</text>
+  <rect x="963" y="605" width="285" height="84" rx="6" class="box"/>
+  <text x="979" y="629" class="name">S3 multimedia privado</text><text x="979" y="650" class="detail">kyndrasoft-velisse-prod-media</text><text x="979" y="671" class="detail">Carga firmada · lectura CDN</text>
+  <rect x="32" y="704" width="590" height="81" rx="6" class="box"/>
+  <text x="48" y="728" class="name">Google OAuth test · Stripe Test · Mailpit</text><text x="48" y="749" class="detail">Login Google probado · cobros simulados · correo de prueba privado</text><text x="48" y="768" class="detail">SES simulator para rebotes/quejas</text>
+  <rect x="658" y="704" width="590" height="81" rx="6" class="pending"/>
+  <text x="674" y="728" class="name">Google produccion · Stripe Live · SES</text><text x="674" y="749" class="detail">Google pendiente · Stripe pendiente de titular · Facebook excluido</text><text x="674" y="768" class="detail">SES aprobado, real masivo no activado · 1000/dia titular, 10000 global</text>
+  <rect x="32" y="803" width="590" height="78" rx="6" class="box"/>
+  <text x="48" y="828" class="name">Backups diarios · S3 privado + KMS separado</text><text x="48" y="849" class="detail">kyndrasoft-velisse-staging-backups · retencion 30 dias</text><text x="48" y="867" class="detail">Restauracion aislada</text>
+  <rect x="658" y="803" width="590" height="78" rx="6" class="box"/>
+  <text x="674" y="828" class="name">Backups diarios · S3 privado + KMS separado</text><text x="674" y="849" class="detail">kyndrasoft-velisse-prod-backups · retencion 30 dias</text><text x="674" y="867" class="detail">Restauracion verificada: 29 colecciones, 614 docs, 169 indices</text>
+  <rect x="32" y="899" width="1216" height="72" rx="6" class="box"/>
+  <text x="52" y="923" class="name">Operacion y seguridad compartidas</text>
+  <text x="52" y="944" class="detail">CloudWatch + SNS alertas (8 OK en ultima comprobacion) · SES feedback SNS/SQS y DLQ por entorno · IAM de minimo privilegio</text>
+  <text x="52" y="961" class="small">Monitor de disponibilidad, RAM, disco, edad de backup y workers · credenciales cifradas systemd · acceso SSH restringido</text>
+  <text x="32" y="1001" class="sub">Riesgo actual: una sola instancia fisica para ambas API y OpenWA. Aislamiento logico, no alta disponibilidad.</text>
+  <text x="32" y="1022" class="sub">Antes de abrir al publico: validar proveedores, dominio final, carga concurrente y procedimiento de reversa.</text>
+</svg>
