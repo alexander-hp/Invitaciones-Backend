@@ -11,6 +11,7 @@ const guestBody = z.object({
   event: z.string().min(12),
   name: z.string().min(2),
   email: z.string().email().optional().or(z.literal('')),
+  emailConsent: z.boolean().optional(),
   phone: z.string().optional(),
   group: z.string().optional(),
   roles: z.array(z.string()).max(20).optional(),

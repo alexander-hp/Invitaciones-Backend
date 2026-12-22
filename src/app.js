@@ -31,7 +31,7 @@ app.use(morgan((tokens, req, res) => env.nodeEnv === 'production'
     durationMs: Number(tokens['total-time'](req, res)) || 0
   })
   : morgan.dev(tokens, req, res), {
-  skip: req => env.nodeEnv !== 'production' && req.originalUrl.startsWith('/api/guests/whatsapp-pass/')
+  skip: req => env.nodeEnv !== 'production' && ['/api/guests/whatsapp-pass/', '/api/email-preferences/unsubscribe/'].some(path => req.originalUrl.startsWith(path))
 }));
 
 app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
@@ -46,6 +46,12 @@ app.use((req, res, next) => {
     credentials: true,
     origin(origin, callback) {
       if (!origin) return callback(null, true);
+      // Opt-out confirmation is served by the API itself, not the SPA.
+      if (req.path.startsWith('/api/email-preferences/') && env.apiPublicBaseUrl) {
+        try {
+          if (origin === new URL(env.apiPublicBaseUrl).origin) return callback(null, true);
+        } catch { /* The release audit rejects invalid public URLs. */ }
+      }
       if (origin === 'null' && env.nodeEnv !== 'production') return callback(null, true);
       if (origin === 'capacitor://localhost' || origin === 'ionic://localhost') return callback(null, true);
       if (allowedOrigins.has(origin)) return callback(null, true);

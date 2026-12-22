@@ -465,6 +465,7 @@ exports.createMember = asyncHandler(async (req, res) => {
       inviteTokenExpiresAt: invite.expiresAt,
       invitedBy: req.user._id,
       invitedAt: new Date(),
+      ...(req.validated.body.emailConsent === true ? { inviteEmailConsentAt: new Date(), inviteEmailConsentBy: req.user._id } : {}),
       ...(existingMember?.status === 'active' ? { acceptedAt: new Date() } : {})
     },
     { upsert: true, new: true, setDefaultsOnInsert: true }
@@ -482,7 +483,8 @@ exports.createMember = asyncHandler(async (req, res) => {
         role: member.role,
         permissions: member.permissions || [],
         inviteUrl,
-        hasAccount: Boolean(user)
+        hasAccount: Boolean(user),
+        consentConfirmed: req.validated.body.emailConsent === true
       });
       member.inviteEmailSentAt = new Date();
       await member.save();

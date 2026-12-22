@@ -297,7 +297,8 @@ exports.create = asyncHandler(async (req, res) => {
 
   let guest;
   try {
-    guest = await Guest.create({ ...payload, owner: event.owner, event: event._id });
+    const consent = payload.emailConsent === true && payload.email ? { emailConsentAddress: payload.email, emailConsentAt: new Date(), emailConsentBy: req.user._id } : {};
+    guest = await Guest.create({ ...payload, ...consent, owner: event.owner, event: event._id });
   } catch (error) {
     throw buildDuplicateKeyError(error);
   }
@@ -317,6 +318,16 @@ exports.update = asyncHandler(async (req, res) => {
   });
   if (duplicate) throw buildDuplicateError(duplicate.guest, duplicate.field);
 
+  const changedEmail = normalizeEmail(guest.email) !== normalizeEmail(payload.email);
+  if (req.validated.body.emailConsent === true && payload.email) {
+    guest.emailConsentAddress = payload.email;
+    guest.emailConsentAt = new Date();
+    guest.emailConsentBy = req.user._id;
+  } else if (changedEmail || req.validated.body.emailConsent === false) {
+    guest.emailConsentAddress = undefined;
+    guest.emailConsentAt = undefined;
+    guest.emailConsentBy = undefined;
+  }
   guest.name = payload.name;
   guest.email = payload.email;
   guest.phone = payload.phone;

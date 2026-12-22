@@ -1,5 +1,6 @@
 const nodemailer = require('nodemailer');
 const env = require('../config/env');
+const consent = require('./emailConsent');
 const { customMessageRows, personalizeExternalUrlForGuest, replaceGuestPlaceholders, resolveActivePin } = require('./guestMessageBody');
 
 function isEmailConfigured() {
@@ -42,21 +43,25 @@ function escapeHtml(value) {
   }[char]));
 }
 
-async function sendMail({ to = env.emailTo, subject, text, html, replyTo, attachments }) {
+async function sendMail({ to = env.emailTo, subject, text, html, replyTo, attachments, eventId, guestConsent = false, requested = false }) {
   const transporter = createTransporter();
   if (!to) {
     const error = new Error('EMAIL_TO no configurado');
     error.statusCode = 501;
     throw error;
   }
+  if (guestConsent) await consent.assertGuestConsent(to, eventId, requested);
+  else await consent.assertNotSuppressed(to, eventId);
+  const unsubscribe = guestConsent && consent.unsubscribeUrl(to, eventId);
   return transporter.sendMail({
     from: env.emailFrom,
     to,
     subject,
-    text,
-    html,
+    text: unsubscribe ? `${text || ''}\n\nDejar de recibir correos de este evento: ${unsubscribe}` : text,
+    html: unsubscribe && html ? `${html.replace(/<\/body>\s*<\/html>\s*$/i, '')}<p style="text-align:center;font-size:12px"><a href="${escapeHtml(unsubscribe)}">Dejar de recibir correos de este evento</a></p>${/<\/body>\s*<\/html>\s*$/i.test(html) ? '</body></html>' : ''}` : html,
     replyTo: replyTo || env.emailReplyTo || undefined,
-    attachments
+    attachments,
+    ...(unsubscribe ? { headers: { 'List-Unsubscribe': `<${unsubscribe}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' } } : {})
   });
 }
 
@@ -341,7 +346,7 @@ async function sendRsvpReminderEmail({ to, name, invitation, deadline, publicUrl
     `<p><a href="${htmlPublicUrl}">Responder invitacion</a></p>`
   ].join('');
 
-  return sendMail({ to, subject, text, html });
+  return sendMail({ to, subject, text, html, eventId: invitation.event, guestConsent: true });
 }
 
 function eventDateText(event) {
@@ -648,7 +653,7 @@ async function sendGuestInvitationEmail({ to, guest, event, invitation, publicUr
   const text = rows.join('\n\n');
   const html = buildGuestEmailHtml({ guest, event, invitation, publicUrl, type, messageBody, externalUrl, externalLinkLabel });
 
-  return sendMail({ to, subject, text, html, attachments });
+  return sendMail({ to, subject, text, html, attachments, eventId: event?._id || invitation?.event, guestConsent: true, requested: type === 'pass' });
 }
 
 async function sendGuestReviewStatusEmail({ to, name, event, itemType, status, itemTitle }) {
@@ -868,10 +873,13 @@ async function sendGuestReviewStatusEmail({ to, name, event, itemType, status, i
 </html>
   `.trim();
 
-  return sendMail({ to, subject, text, html });
+  return sendMail({ to, subject, text, html, eventId: event?._id, guestConsent: true });
 }
 
-async function sendEventMemberInviteEmail({ to, name, event, inviter, role, permissions = [], inviteUrl, hasAccount }) {
+async function sendEventMemberInviteEmail({ to, name, event, inviter, role, permissions = [], inviteUrl, hasAccount, consentConfirmed = false }) {
+  if (consent.enforce() && !consentConfirmed) {
+    throw Object.assign(new Error('Confirma que el colaborador autorizo recibir la invitacion.'), { statusCode: 403, code: 'EMAIL_CONSENT_REQUIRED' });
+  }
   const safeName = name || to;
   const eventTitle = event?.title || 'Evento';
   const inviterName = inviter?.name || inviter?.email || 'El organizador';
@@ -945,7 +953,7 @@ async function sendEventMemberInviteEmail({ to, name, event, inviter, role, perm
 </html>
   `.trim();
 
-  return sendMail({ to, subject, text, html });
+  return sendMail({ to, subject, text, html, eventId: event?._id, guestConsent: true, requested: consentConfirmed });
 }
 
 module.exports = {

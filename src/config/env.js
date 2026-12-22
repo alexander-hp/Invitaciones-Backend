@@ -71,6 +71,7 @@ module.exports = {
   emailFrom: process.env.EMAIL_FROM || 'Invitaciones <hola@tudominio.com>',
   emailTo: process.env.EMAIL_TO || process.env.emailAddress || '',
   emailReplyTo: process.env.EMAIL_REPLY_TO || '',
+  emailConsentRequired: String(process.env.EMAIL_CONSENT_REQUIRED || 'false').toLowerCase() === 'true',
   smtpHost: process.env.SMTP_HOST || '',
   smtpPort: Number(process.env.SMTP_PORT || 587),
   smtpSecure: String(process.env.SMTP_SECURE || 'false').toLowerCase() === 'true',

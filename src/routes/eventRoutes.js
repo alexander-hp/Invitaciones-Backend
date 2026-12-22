@@ -266,6 +266,7 @@ const memberPermission = z.enum([
 const memberRole = z.enum(['organizer', 'client', 'venue_owner', 'vendor', 'staff', 'dj', 'photographer']);
 const memberBody = z.object({
   email: z.string().email(),
+  emailConsent: z.boolean().optional(),
   name: z.string().min(1).max(120).optional().or(z.literal('')),
   role: memberRole,
   permissions: z.array(memberPermission).min(1).max(10).optional()

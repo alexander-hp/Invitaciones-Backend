@@ -41,6 +41,8 @@ const eventMemberSchema = new mongoose.Schema({
   inviteTokenHash: { type: String, index: true },
   inviteTokenExpiresAt: Date,
   inviteEmailSentAt: Date,
+  inviteEmailConsentAt: Date,
+  inviteEmailConsentBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
   invitedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
   invitedAt: { type: Date, default: Date.now },
   acceptedAt: Date,
