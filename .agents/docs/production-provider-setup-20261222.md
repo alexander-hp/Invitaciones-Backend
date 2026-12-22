@@ -10,8 +10,9 @@
 
 ## Google
 
-- Created `Velisse Auth Production` (`velisse-auth-production`) under the owner's account, without configuring billing. Existing `velisse-auth-test` unchanged. Prepared external audience, name Velisse and existing support contact, awaiting authorization to accept Google's API Services User Data Policy. No production OAuth client or API config until completion.
-- The app uses Google Identity Services ID tokens: backend verifies audience, issuer, expiry and verified email. Configure approved production client ID only, never store the Google client secret in Angular. Add beta origin `https://d3qkhrbm36g9qm.cloudfront.net` and final `https://velisse.kyndrasoft.com`. Keep beta access restricted and test actual sign-in/account linking, plus reject cross-environment tokens before opening production.
+- Created `Velisse Auth Production` (`velisse-auth-production`) under the owner's account without configuring billing. Existing `velisse-auth-test` unchanged. With explicit owner authorization accepted Google's API Services User Data Policy and created `Velisse Web Production`. The external audience remains in Testing, with one test user (the owner). Saved branding, homepage `https://velisse.kyndrasoft.com/`, privacy `/privacidad/`, authorized domain `kyndrasoft.com` and existing support contact.
+- The app uses Google Identity Services ID tokens: backend verifies audience, issuer, expiry and verified email. Web client created with exactly the beta origin `https://d3qkhrbm36g9qm.cloudfront.net` and final `https://velisse.kyndrasoft.com`, no redirect URIs (ID-token callback in browser). The client secret is not needed by this flow and must not be used by Velisse. Rotate the initial Google client secret if it was displayed in the console; do not record its value.
+- Added `deploy/enable-production-google.sh` and optional root-owned public client ID file to the beta runner. The script restarts only beta, verifies the production/staging provider configuration and restores the runner on failure. The SSH command was submitted but beta providers still returned Google/FB disabled. Do not declare API activation until the public provider endpoint confirms it. Keep beta restricted and test actual sign-in/account linking and reject cross-environment tokens before opening production.
 
 ## Operations
 
