@@ -4,7 +4,7 @@ Estado verificado el 22 de diciembre de 2026. La beta de produccion todavia tien
 
 | Entorno | Enlace | Estado |
 | --- | --- | --- |
-| Produccion beta | https://d3qkhrbm36g9qm.cloudfront.net | Backend 000ca06, frontend d379595 |
+| Produccion beta | https://d3qkhrbm36g9qm.cloudfront.net | Backend 000ca06, frontend d379595, Google activo en prueba |
 | Staging | https://d3rcpqu85e5dwp.cloudfront.net | Backend 24d1b3a, pruebas aisladas |
 | Dominio publico | https://velisse.kyndrasoft.com | Sitio de presentacion y paginas legales |
 | OpenWA staging | https://openwa-velisse.kyndrasoft.com/ | Panel protegido por IP, sesion QA |
@@ -38,7 +38,7 @@ Consulta [arquitectura-velisse.svg](arquitectura-velisse.svg). Los dos entornos 
 
 ## Pendientes de lanzamiento
 
-- Google: staging ya probado; falta cliente de produccion separado, habilitar en beta y verificar login. Facebook y Apple quedan fuera del lanzamiento.
+- Google: cliente separado creado y habilitado en beta; selector de cuenta y rechazo de token invalido verificados. Falta completar inicio de sesion real y publicar OAuth. Facebook y Apple quedan fuera del lanzamiento.
 - WhatsApp: provisionar/verificar panel HTTPS, vincular numero, probar envio y control de errores.
 - Stripe Live: finalizar activacion legal y fiscal del titular; validar catalogo, webhook, compra y reembolso.
 - SES: aprobado. Mantener consentimiento, bajas, rebotes y quejas, presupuestos de envio; solicitar autorizacion antes de ampliar el piloto real.

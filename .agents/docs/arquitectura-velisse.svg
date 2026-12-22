@@ -60,7 +60,7 @@
   <rect x="32" y="704" width="590" height="81" rx="6" class="box"/>
   <text x="48" y="728" class="name">Google OAuth test · Stripe Test · Mailpit</text><text x="48" y="749" class="detail">Login Google probado · cobros simulados · correo de prueba privado</text><text x="48" y="768" class="detail">SES simulator para rebotes/quejas</text>
   <rect x="658" y="704" width="590" height="81" rx="6" class="pending"/>
-  <text x="674" y="728" class="name">Google produccion · Stripe Live · SES</text><text x="674" y="749" class="detail">Google pendiente · Stripe pendiente de titular · Facebook excluido</text><text x="674" y="768" class="detail">SES aprobado, real masivo no activado · 1000/dia titular, 10000 global</text>
+  <text x="674" y="728" class="name">Google produccion · Stripe Live · SES</text><text x="674" y="749" class="detail">Google beta activo (prueba) · Stripe pendiente · Facebook excluido</text><text x="674" y="768" class="detail">SES aprobado, real masivo no activado · 1000/dia titular, 10000 global</text>
   <rect x="32" y="803" width="590" height="78" rx="6" class="box"/>
   <text x="48" y="828" class="name">Backups diarios · S3 privado + KMS separado</text><text x="48" y="849" class="detail">kyndrasoft-velisse-staging-backups · retencion 30 dias</text><text x="48" y="867" class="detail">Restauracion aislada</text>
   <rect x="658" y="803" width="590" height="78" rx="6" class="box"/>
