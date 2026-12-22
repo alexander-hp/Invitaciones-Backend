@@ -1,0 +1,20 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": "cloudwatch:PutMetricData",
+      "Resource": "*",
+      "Condition": { "StringEquals": { "cloudwatch:namespace": "Velisse/Operations", "aws:RequestedRegion": "us-east-1" } }
+    },
+    {
+      "Effect": "Allow",
+      "Action": "s3:ListBucket",
+      "Resource": [
+        "arn:aws:s3:::kyndrasoft-velisse-staging-backups",
+        "arn:aws:s3:::kyndrasoft-velisse-prod-backups"
+      ],
+      "Condition": { "StringEquals": { "s3:prefix": "daily/" } }
+    }
+  ]
+}

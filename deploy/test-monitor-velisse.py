@@ -1,0 +1,37 @@
+import datetime as dt
+import importlib.util
+from pathlib import Path
+import unittest
+
+spec = importlib.util.spec_from_file_location('monitor', Path(__file__).with_name('monitor-velisse.py'))
+monitor = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(monitor)
+
+
+class MonitorTests(unittest.TestCase):
+    def test_memory(self):
+        self.assertAlmostEqual(monitor.memory_used('MemTotal: 4000 kB\nMemAvailable: 3000 kB\n'), 25)
+
+    def test_feedback(self):
+        props = {'Result': 'success', 'ExecMainStatus': '0', 'ExecMainExitTimestampMonotonic': '900000000'}
+        self.assertEqual(monitor.feedback_healthy(props, True, 1000), 1)
+        self.assertEqual(monitor.feedback_healthy(props, True, 1201), 0)
+        self.assertEqual(monitor.feedback_healthy(props, False, 1000), 0)
+        self.assertEqual(monitor.feedback_healthy({**props, 'Result': 'exit-code'}, True, 1000), 0)
+        self.assertEqual(monitor.feedback_healthy(props, True, 899), 0)
+
+    def test_backup(self):
+        xml = '''<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><IsTruncated>false</IsTruncated>
+        <Contents><Key>daily/staging-a.archive.gz.cms</Key><LastModified>2026-12-22T08:00:00Z</LastModified><Size>100</Size></Contents>
+        <Contents><Key>daily/staging-b.archive.gz.cms</Key><LastModified>2026-12-22T12:00:00Z</LastModified><Size>0</Size></Contents>
+        <Contents><Key>daily/production-a.archive.gz.cms</Key><LastModified>2026-12-22T12:00:00Z</LastModified><Size>100</Size></Contents></ListBucketResult>'''
+        now = dt.datetime(2026, 12, 22, 18, tzinfo=dt.timezone.utc)
+        self.assertEqual(monitor.latest_backup_age(xml, now, 'staging'), 10)
+        self.assertEqual(monitor.latest_backup_age(xml, now, 'production'), 6)
+        self.assertEqual(monitor.latest_backup_age(xml, now, 'other'), monitor.MAX_AGE)
+        with self.assertRaises(ValueError):
+            monitor.latest_backup_age(xml.replace('false', 'true'), now, 'staging')
+
+
+if __name__ == '__main__':
+    unittest.main()

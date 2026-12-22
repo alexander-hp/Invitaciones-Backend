@@ -1,0 +1,16 @@
+[Unit]
+Description=Velisse instance and staging health metrics
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+LoadCredentialEncrypted=monitor:/opt/velisse/secrets/staging-monitor.cred
+ExecStart=/usr/bin/python3 /opt/velisse/monitor-velisse.py
+UMask=0077
+Nice=10
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+TimeoutStartSec=75
