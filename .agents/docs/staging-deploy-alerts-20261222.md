@@ -107,3 +107,18 @@ https://docs.aws.amazon.com/ses/latest/dg/event-publishing-add-event-destination
 https://docs.aws.amazon.com/ses/latest/dg/monitor-sender-reputation.html
 https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-available-cloudwatch-metrics.html
 https://aws.amazon.com/cloudwatch/pricing/
+
+## Follow-up, 22 December 16:36 UTC
+
+- All ten configured alarms reported OK; email subscriptions still pending.
+- Daily stage backup (09:00:40 UTC) and prod backup (10:03:33 UTC)
+  arrived in their respective buckets. Both encrypted objects matched
+  the SHA-256 metadata; this verifies the automated timer and transfer.
+- Staging web remains private. 231 objects copied from releases/4e78e33/
+  to releases/21096b3/; old release remains active. Created private
+  deployment-inbox/ folder marker for the operator's two archives.
+  New frontend must not serve traffic until the updated API and assets pass.
+- SES domain verification and DKIM SUCCESS; production access still false.
+- Meta basic app settings now persist transparent icon and deletion
+  instructions URL after reload. Privacy and deletion URLs return 200.
+  Publication remains disabled pending business/identity verification.
