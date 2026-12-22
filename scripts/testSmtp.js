@@ -1,5 +1,6 @@
 const env = require('../src/config/env');
 const emailService = require('../src/services/emailService');
+const mongoose = require('mongoose');
 
 async function main() {
   const to = process.env.SMTP_TEST_TO || env.emailTo || env.smtpUser;
@@ -7,6 +8,7 @@ async function main() {
     throw new Error('Configura SMTP_TEST_TO, EMAIL_TO o SMTP_USER para enviar el correo de prueba.');
   }
 
+  await mongoose.connect(env.mongoUri);
   const info = await emailService.sendMail({
     to,
     subject: 'Prueba SMTP - Invitaciones',
@@ -33,5 +35,5 @@ main().catch((error) => {
     responseCode: error.responseCode,
     message: error.message
   });
-  process.exit(1);
-});
+  process.exitCode = 1;
+}).finally(() => mongoose.disconnect());
