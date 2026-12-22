@@ -656,7 +656,7 @@ exports.sendEmailBulk = asyncHandler(async (req, res) => {
   }
 
   const query = { owner: event.owner, event: event._id, email: { $exists: true, $ne: '' } };
-  if (req.validated.body.guestIds?.length) query._id = { $in: req.validated.body.guestIds };
+  if (req.validated.body.guestIds) query._id = { $in: req.validated.body.guestIds };
   const guests = await Guest.find(query).sort('name').limit(200);
   const results = [];
 
@@ -697,16 +697,20 @@ exports.sendEmailBulk = asyncHandler(async (req, res) => {
       await guest.save();
       results.push({ guest: guest._id, status: 'sent' });
     } catch (error) {
+      if ([402, 429].includes(error.statusCode)) {
+        results.push({ guest: guest._id, status: 'skipped', error: error.message, code: error.code });
+        continue;
+      }
       markEmailResult(guest, { type, status: 'failed', error: error.message });
       await guest.save();
-      results.push({ guest: guest._id, status: 'failed', error: error.message });
+      results.push({ guest: guest._id, status: 'failed', error: error.message, code: error.code });
     }
   }
 
   res.json({
     requested: guests.length,
     sent: results.filter((item) => item.status === 'sent').length,
-    skipped: 0,
+    skipped: results.filter((item) => item.status === 'skipped').length,
     failed: results.filter((item) => item.status === 'failed').length,
     results
   });

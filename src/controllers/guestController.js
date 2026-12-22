@@ -576,6 +576,7 @@ exports.sendEmail = asyncHandler(async (req, res) => {
 
     res.json({ guest, status: 'sent' });
   } catch (error) {
+    if ([402, 429].includes(error.statusCode)) throw error;
     applyEmailGuestStatus(guest, { status: 'failed', type, error: error.message });
     await guest.save();
     throw error;

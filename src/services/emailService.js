@@ -1,6 +1,7 @@
 const nodemailer = require('nodemailer');
 const env = require('../config/env');
 const consent = require('./emailConsent');
+const quota = require('./emailQuota');
 const { formatEventDay } = require('../utils/eventDate');
 const { customMessageRows, personalizeExternalUrlForGuest, replaceGuestPlaceholders, resolveActivePin } = require('./guestMessageBody');
 
@@ -30,6 +31,9 @@ function createTransporter() {
 
   return nodemailer.createTransport({
     ...baseConfig,
+    connectionTimeout: 15000,
+    greetingTimeout: 15000,
+    socketTimeout: 30000,
     ...auth
   });
 }
@@ -44,7 +48,7 @@ function escapeHtml(value) {
   }[char]));
 }
 
-async function sendMail({ to = env.emailTo, subject, text, html, replyTo, attachments, eventId, guestConsent = false, requested = false }) {
+async function sendMail({ to = env.emailTo, subject, text, html, replyTo, attachments, eventId, guestConsent = false, requested = false, deliveryKind }) {
   const transporter = createTransporter();
   if (!to) {
     const error = new Error('EMAIL_TO no configurado');
@@ -54,7 +58,7 @@ async function sendMail({ to = env.emailTo, subject, text, html, replyTo, attach
   if (guestConsent) await consent.assertGuestConsent(to, eventId, requested);
   else await consent.assertNotSuppressed(to, eventId);
   const unsubscribe = guestConsent && consent.unsubscribeUrl(to, eventId);
-  return transporter.sendMail({
+  const message = {
     from: env.emailFrom,
     to,
     subject,
@@ -63,7 +67,28 @@ async function sendMail({ to = env.emailTo, subject, text, html, replyTo, attach
     replyTo: replyTo || env.emailReplyTo || undefined,
     attachments,
     ...(unsubscribe ? { headers: { 'List-Unsubscribe': `<${unsubscribe}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' } } : {})
-  });
+  };
+  if (!guestConsent) {
+    await quota.reserveGlobalRate();
+    return transporter.sendMail(message);
+  }
+  const reservation = await quota.reserve({ eventId, to, kind: deliveryKind || subject });
+  let result;
+  try {
+    result = await transporter.sendMail(message);
+  } catch (error) {
+    // Explicit SMTP rejection is safe to refund. An ambiguous timeout may have delivered.
+    if (error.responseCode >= 400 && error.responseCode < 600) {
+      await quota.rejected(reservation).catch(() => console.error('Email quota refund failed'));
+    }
+    throw error;
+  }
+  if (!result?.accepted?.length) {
+    await quota.rejected(reservation).catch(() => console.error('Email quota refund failed'));
+    throw Object.assign(new Error('El proveedor no aceptó el correo.'), { statusCode: 502 });
+  }
+  await quota.accepted(reservation).catch(() => console.error('Email acceptance counter update failed'));
+  return result;
 }
 
 async function sendContactMessage({ name, email, message }) {
@@ -347,7 +372,7 @@ async function sendRsvpReminderEmail({ to, name, invitation, deadline, publicUrl
     `<p><a href="${htmlPublicUrl}">Responder invitacion</a></p>`
   ].join('');
 
-  return sendMail({ to, subject, text, html, eventId: invitation.event, guestConsent: true });
+  return sendMail({ to, subject, text, html, eventId: invitation.event, guestConsent: true, deliveryKind: 'reminder' });
 }
 
 function eventDateText(event) {
@@ -654,7 +679,7 @@ async function sendGuestInvitationEmail({ to, guest, event, invitation, publicUr
   const text = rows.join('\n\n');
   const html = buildGuestEmailHtml({ guest, event, invitation, publicUrl, type, messageBody, externalUrl, externalLinkLabel });
 
-  return sendMail({ to, subject, text, html, attachments, eventId: event?._id || invitation?.event, guestConsent: true, requested: type === 'pass' });
+  return sendMail({ to, subject, text, html, attachments, eventId: event?._id || invitation?.event, guestConsent: true, requested: type === 'pass', deliveryKind: type });
 }
 
 async function sendGuestReviewStatusEmail({ to, name, event, itemType, status, itemTitle }) {
@@ -874,7 +899,7 @@ async function sendGuestReviewStatusEmail({ to, name, event, itemType, status, i
 </html>
   `.trim();
 
-  return sendMail({ to, subject, text, html, eventId: event?._id, guestConsent: true });
+  return sendMail({ to, subject, text, html, eventId: event?._id, guestConsent: true, deliveryKind: `review:${itemType}:${status}` });
 }
 
 async function sendEventMemberInviteEmail({ to, name, event, inviter, role, permissions = [], inviteUrl, hasAccount, consentConfirmed = false }) {
@@ -954,7 +979,7 @@ async function sendEventMemberInviteEmail({ to, name, event, inviter, role, perm
 </html>
   `.trim();
 
-  return sendMail({ to, subject, text, html, eventId: event?._id, guestConsent: true, requested: consentConfirmed });
+  return sendMail({ to, subject, text, html, eventId: event?._id, guestConsent: true, requested: consentConfirmed, deliveryKind: 'member' });
 }
 
 module.exports = {

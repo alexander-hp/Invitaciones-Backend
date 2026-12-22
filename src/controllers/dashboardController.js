@@ -5,11 +5,15 @@ const Invitation = require('../models/Invitation');
 const WhatsAppMessageLog = require('../models/WhatsAppMessageLog');
 const asyncHandler = require('../utils/asyncHandler');
 const { requireEventAccess } = require('../utils/eventAccess');
+const { lastEmailFilter } = require('../services/emailQuota');
+const { getEffectivePlanLimits } = require('../config/plans');
 
 exports.summary = asyncHandler(async (req, res) => {
   const owner = req.user._id;
-  const ownerEvents = await Event.find({ owner }).select('_id');
+  const ownerEvents = await Event.find({ owner }).select('_id +emailAcceptedCount');
   const eventIds = ownerEvents.map((event) => event._id);
+  const legacyEventIds = ownerEvents.filter(event => event.emailAcceptedCount == null).map(event => event._id);
+  const acceptedEmails = ownerEvents.reduce((total, event) => total + (event.emailAcceptedCount || 0), 0);
   const [invitations, guests, confirmed, declined, pendingGuests, companions, emailSent, whatsappSent, opened, failed, checkedIn] = await Promise.all([
     Invitation.countDocuments({ owner }),
     Guest.countDocuments({ owner }),
@@ -17,7 +21,7 @@ exports.summary = asyncHandler(async (req, res) => {
     Rsvp.countDocuments({ event: { $in: eventIds }, response: 'declined' }),
     Guest.countDocuments({ owner, status: 'pending' }),
     Rsvp.aggregate([{ $match: { event: { $in: eventIds } } }, { $group: { _id: null, total: { $sum: '$companions' } } }]),
-    Guest.countDocuments({ owner, lastMessageChannel: 'email', communicationStatus: { $in: ['sent', 'delivered', 'read', 'opened', 'confirmed'] } }),
+    Guest.countDocuments({ owner, event: { $in: legacyEventIds }, ...lastEmailFilter }),
     WhatsAppMessageLog.countDocuments({ owner, status: { $in: ['sent', 'delivered', 'read'] } }),
     Guest.countDocuments({ owner, communicationStatus: 'opened' }),
     Guest.countDocuments({ owner, communicationStatus: 'failed' }),
@@ -33,7 +37,7 @@ exports.summary = asyncHandler(async (req, res) => {
       declined,
       pending: pendingGuests,
       companions: companions[0]?.total || 0,
-      emailSent,
+      emailSent: acceptedEmails + emailSent,
       whatsappSent,
       opened,
       failed,
@@ -43,18 +47,19 @@ exports.summary = asyncHandler(async (req, res) => {
 });
 
 exports.eventSummary = asyncHandler(async (req, res) => {
-  const { event } = await requireEventAccess({ eventId: req.params.eventId, user: req.user, permission: 'view_metrics', select: '_id' });
+  const { event, ownerPlanUser } = await requireEventAccess({ eventId: req.params.eventId, user: req.user, permission: 'view_metrics', select: '_id +emailQuotaUsed +emailAcceptedCount' });
   const owner = event.owner;
   const [guests, confirmed, declined, pending, emailSent, whatsappSent, opened, failed, checkedIn] = await Promise.all([
     Guest.countDocuments({ owner, event: event._id }),
     Guest.countDocuments({ owner, event: event._id, status: 'confirmed' }),
     Guest.countDocuments({ owner, event: event._id, status: 'declined' }),
     Guest.countDocuments({ owner, event: event._id, status: 'pending' }),
-    Guest.countDocuments({ owner, event: event._id, lastMessageChannel: 'email', communicationStatus: { $in: ['sent', 'delivered', 'read', 'opened', 'confirmed'] } }),
+    event.emailAcceptedCount == null ? Guest.countDocuments({ owner, event: event._id, ...lastEmailFilter }) : Promise.resolve(event.emailAcceptedCount),
     WhatsAppMessageLog.countDocuments({ owner, event: event._id, status: { $in: ['sent', 'delivered', 'read'] } }),
     Guest.countDocuments({ owner, event: event._id, communicationStatus: 'opened' }),
     Guest.countDocuments({ owner, event: event._id, communicationStatus: 'failed' }),
     Guest.countDocuments({ owner, event: event._id, checkedIn: true })
   ]);
-  res.json({ metrics: { guests, confirmed, declined, pending, emailSent, whatsappSent, opened, failed, checkedIn } });
+  const emailQuotaLimit = getEffectivePlanLimits(ownerPlanUser, event).emails;
+  res.json({ metrics: { guests, confirmed, declined, pending, emailSent, emailQuotaUsed: event.emailQuotaUsed ?? emailSent, emailQuotaLimit, whatsappSent, opened, failed, checkedIn } });
 });

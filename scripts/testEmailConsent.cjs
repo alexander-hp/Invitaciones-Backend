@@ -10,6 +10,8 @@ env.apiPublicBaseUrl = 'https://api.example.test/api';
 const sent = [];
 nodemailer.createTransport = () => ({ sendMail: async message => { sent.push(message); return { accepted: [message.to] }; } });
 const Guest = require('../src/models/Guest');
+const Event = require('../src/models/Event');
+const User = require('../src/models/User');
 const EmailSuppression = require('../src/models/EmailSuppression');
 const consent = require('../src/services/emailConsent');
 const email = require('../src/services/emailService');
@@ -22,7 +24,8 @@ async function main() {
     await Promise.all([Guest.init(), EmailSuppression.init()]);
     const eventId = new mongoose.Types.ObjectId();
     const otherEvent = new mongoose.Types.ObjectId();
-    const owner = new mongoose.Types.ObjectId();
+    const owner = (await User.create({ name: 'QA owner', email: 'owner@example.test' }))._id;
+    await Event.create([{ _id: eventId, owner, title: 'Consent QA', type: 'boda', date: new Date() }, { _id: otherEvent, owner, title: 'Other QA', type: 'boda', date: new Date() }]);
     const to = 'guest@example.test';
     const guest = await Guest.create({ owner, event: eventId, name: 'Guest', email: to });
     const mail = { to, subject: 'Invitation', text: 'Example', html: '<p>Example</p>', eventId, guestConsent: true };
