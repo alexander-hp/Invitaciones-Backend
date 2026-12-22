@@ -3,6 +3,7 @@ const url = require('url');
 const path = require('path');
 const QRCode = require('qrcode');
 const { getEffectivePlanLimits } = require('../config/plans');
+const { formatEventDay } = require('../utils/eventDate');
 
 let lucideDir = null;
 try {
@@ -192,9 +193,8 @@ function generatePassDataForGuest({ guest, event, invitation, ownerPlanUser }) {
   // Formatter Date
   let eventDateFormatted = '';
   if (event?.date) {
-    const d = new Date(event.date);
     const options = { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' };
-    const dateStr = d.toLocaleDateString('es-ES', options);
+    const dateStr = formatEventDay(event.date, 'es-ES', options);
     eventDateFormatted = dateStr.charAt(0).toUpperCase() + dateStr.slice(1);
   }
 

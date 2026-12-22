@@ -1,5 +1,6 @@
 const crypto = require('crypto');
 const env = require('../config/env');
+const { formatEventDay } = require('../utils/eventDate');
 const WhatsAppMessageLog = require('../models/WhatsAppMessageLog');
 const { customMessageRows, personalizeExternalUrlForGuest, resolveActivePin } = require('./guestMessageBody');
 
@@ -124,7 +125,7 @@ function messageLinks(event, invitation, guest) {
 }
 
 function eventDateText(event) {
-  return event?.date ? new Date(event.date).toLocaleDateString('es-MX') : '';
+  return formatEventDay(event?.date, 'es-MX', {});
 }
 
 function eventLocationText(event) {

@@ -1,6 +1,7 @@
 const nodemailer = require('nodemailer');
 const env = require('../config/env');
 const consent = require('./emailConsent');
+const { formatEventDay } = require('../utils/eventDate');
 const { customMessageRows, personalizeExternalUrlForGuest, replaceGuestPlaceholders, resolveActivePin } = require('./guestMessageBody');
 
 function isEmailConfigured() {
@@ -350,7 +351,7 @@ async function sendRsvpReminderEmail({ to, name, invitation, deadline, publicUrl
 }
 
 function eventDateText(event) {
-  return event?.date ? new Date(event.date).toLocaleDateString('es-MX', { dateStyle: 'full' }) : '';
+  return formatEventDay(event?.date);
 }
 
 function eventLocationText(event) {
