@@ -33,6 +33,11 @@ async function main() {
     await email.sendMail(mail);
     assert.equal(sent.length, 1);
     assert.equal(sent[0].headers['List-Unsubscribe-Post'], 'List-Unsubscribe=One-Click');
+    const unsubscribe = new URL(sent[0].headers['List-Unsubscribe'].slice(1, -1));
+    assert.equal(unsubscribe.searchParams.get('ngsw-bypass'), 'true');
+    assert.equal(consent.verifyToken(unsubscribe.pathname.split('/').pop()).scope, eventId.toString());
+    assert(sent[0].text.includes(unsubscribe.href));
+    assert(sent[0].html.includes(unsubscribe.href));
     assert.match(sent[0].html, /Dejar de recibir/);
     await assert.rejects(email.sendMail({ ...mail, to: 'changed@example.test' }), { code: 'EMAIL_CONSENT_REQUIRED' });
     await assert.rejects(email.sendMail({ ...mail, to: 'guest@example.test,other@example.test' }), { code: 'EMAIL_RECIPIENT_INVALID' });

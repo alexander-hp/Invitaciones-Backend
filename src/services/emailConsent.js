@@ -54,7 +54,7 @@ function unsubscribeUrl(email, eventId) {
   if (!enforce()) return '';
   const base = env.apiPublicBaseUrl.replace(/\/$/, '');
   if (!base.startsWith('https://')) throw Error('A public HTTPS API origin is required for email opt-out');
-  return `${base}/email-preferences/unsubscribe/${tokenFor(email, eventId)}`;
+  return `${base}/email-preferences/unsubscribe/${tokenFor(email, eventId)}?ngsw-bypass=true`;
 }
 
 async function recordFeedback(message) {

@@ -72,12 +72,12 @@ async function main() {
   await send(guest, 200);
   const { contents } = await mailFor(email);
   const text = contents.Text || '';
-  const link = text.match(/https:\/\/d3rcpqu85e5dwp\.cloudfront\.net\/api\/email-preferences\/unsubscribe\/[A-Za-z0-9._-]+/);
+  const link = text.match(/https:\/\/d3rcpqu85e5dwp\.cloudfront\.net\/api\/email-preferences\/unsubscribe\/[A-Za-z0-9._-]+\?ngsw-bypass=true/);
   assert(link, 'Opt-out link missing or wrong origin');
   // The staging CloudFront gate blocks server IPs. Exercise the identical path
   // over the deployed API and check the real public origin's CORS handling.
-  const path = new URL(link[0]).pathname;
-  const local = 'http://127.0.0.1:4000' + path;
+  const url = new URL(link[0]);
+  const local = 'http://127.0.0.1:4000' + url.pathname + url.search;
   assert.equal((await fetch(local)).status, 200);
   assert.equal(await EmailSuppression.countDocuments({ addressHash: hash(email), scope: event.id }), 0);
   const posted = await fetch(local, { method: 'POST', headers: { Origin: 'https://d3rcpqu85e5dwp.cloudfront.net',
