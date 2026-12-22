@@ -19,6 +19,7 @@ const locations = require('./locationRoutes');
 const analytics = require('./analyticsRoutes');
 const adminStorage = require('./adminStorageRoutes');
 const serviceRequests = require('./serviceRequestRoutes');
+const privacy = require('./facebookDeletionRoutes');
 
 const router = express.Router();
 
@@ -43,5 +44,6 @@ router.use('/admin/storage', adminStorage);
 router.use('/service-requests', serviceRequests.userRouter);
 router.use('/admin/service-requests', serviceRequests.adminRouter);
 router.use('/webhooks/whatsapp', whatsappWebhooks);
+router.use('/privacy', privacy);
 
 module.exports = router;
