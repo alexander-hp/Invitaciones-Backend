@@ -9,6 +9,7 @@ const { assertEffectivePlanFeature } = require('../config/plans');
 const asyncHandler = require('../utils/asyncHandler');
 const { requireEventAccess } = require('../utils/eventAccess');
 const { verifyGuestSessionForEvent } = require('../utils/guestSession');
+const { withInvitationRsvpWrite, assertInvitationCapacity } = require('../services/rsvpCapacity');
 
 function normalizeEmail(email) {
   return email ? email.toLowerCase().trim() : '';
@@ -187,17 +188,17 @@ function buildRsvpData({ invitation, guest, payload, emailNormalized }) {
   };
 }
 
-async function findExistingRsvp(invitation, guest, emailNormalized, phoneE164) {
+async function findExistingRsvp(invitation, guest, emailNormalized, phoneE164, session = null) {
   if (guest) {
-    const byGuest = await Rsvp.findOne({ event: invitation.event, invitation: invitation._id, guest: guest._id });
+    const byGuest = await Rsvp.findOne({ event: invitation.event, invitation: invitation._id, guest: guest._id }).session(session);
     if (byGuest) return byGuest;
   }
   if (emailNormalized) {
-    const byEmail = await Rsvp.findOne({ event: invitation.event, invitation: invitation._id, emailNormalized });
+    const byEmail = await Rsvp.findOne({ event: invitation.event, invitation: invitation._id, emailNormalized }).session(session);
     if (byEmail) return byEmail;
   }
   if (phoneE164) {
-    return Rsvp.findOne({ invitation: invitation._id, phoneE164 });
+    return Rsvp.findOne({ invitation: invitation._id, phoneE164 }).session(session);
   }
   return null;
 }
@@ -213,57 +214,38 @@ async function findExistingEventRsvp(event, guest, emailNormalized) {
   return null;
 }
 
-async function updateGuestStatus(guest, response) {
+async function updateGuestStatus(guest, response, session = null) {
   if (!guest) return;
   const status = response === 'maybe' ? 'pending' : response;
   const update = { status };
   if (response === 'confirmed') update.communicationStatus = 'confirmed';
-  await Guest.findByIdAndUpdate(guest._id, update);
+  await Guest.findByIdAndUpdate(guest._id, update, { session });
 }
 
-async function saveRsvp({ invitation, guest, emailNormalized, rsvpData, settings }) {
-  const existingRsvp = await findExistingRsvp(invitation, guest, emailNormalized, rsvpData.phoneE164);
+async function saveRsvp({ rsvpData, settings, existingRsvp, session }) {
   let rsvp;
   let statusCode = 201;
   let previousSnapshot;
 
   if (existingRsvp) {
     if (!settings.allowChangesUntilDeadline) {
-      await createRsvpActivity({
-        invitation,
-        guest,
-        rsvp: existingRsvp,
-        action: 'blocked_duplicate',
-        previous: snapshotRsvp(existingRsvp),
-        metadata: { email: emailNormalized }
-      });
       const error = new Error('Ya existe una respuesta para esta invitacion');
       error.statusCode = 409;
       throw error;
     }
     previousSnapshot = snapshotRsvp(existingRsvp);
     Object.assign(existingRsvp, rsvpData);
-    rsvp = await existingRsvp.save();
+    rsvp = await existingRsvp.save({ session });
     statusCode = 200;
     return { rsvp, statusCode, previousSnapshot };
   }
 
   try {
-    rsvp = await Rsvp.create(rsvpData);
+    [rsvp] = await Rsvp.create([rsvpData], { session });
     return { rsvp, statusCode, previousSnapshot };
   } catch (error) {
     if (error?.code !== 11000) throw error;
-    const duplicate = await findExistingRsvp(invitation, guest, emailNormalized, rsvpData.phoneE164);
-    if (!duplicate || !settings.allowChangesUntilDeadline) {
-      const conflict = new Error('Ya existe una respuesta para esta invitacion');
-      conflict.statusCode = 409;
-      throw conflict;
-    }
-    previousSnapshot = snapshotRsvp(duplicate);
-    Object.assign(duplicate, rsvpData);
-    rsvp = await duplicate.save();
-    statusCode = 200;
-    return { rsvp, statusCode, previousSnapshot };
+    throw Object.assign(new Error('Ya existe una respuesta para esta invitacion'), { statusCode: 409 });
   }
 }
 
@@ -347,20 +329,6 @@ function allowedCompanionsFor(guest, settings) {
   return settings.allowCompanionsDefault ? Number(settings.defaultAllowedCompanions || 0) : 0;
 }
 
-async function assertInvitationCapacity(invitation, existingRsvp, nextAttendingCount, settings) {
-  if (!settings.maxAttendees || nextAttendingCount <= 0) return;
-  const confirmed = await Rsvp.find({
-    invitation: invitation._id,
-    response: 'confirmed',
-    ...(existingRsvp?._id ? { _id: { $ne: existingRsvp._id } } : {})
-  }).select('attendingCount companions');
-  const currentTotal = confirmed.reduce((sum, rsvp) => sum + Number(rsvp.attendingCount || (1 + Number(rsvp.companions || 0))), 0);
-  if (currentTotal + nextAttendingCount <= settings.maxAttendees) return;
-  const error = new Error(`El cupo maximo de ${settings.maxAttendees} asistentes ya fue alcanzado`);
-  error.statusCode = 409;
-  throw error;
-}
-
 exports.submitPublic = asyncHandler(async (req, res) => {
   const payload = req.validated.body;
   const invitation = await Invitation.findOne({ slug: req.params.slug, status: 'published' }).populate('owner', 'email name');
@@ -422,9 +390,29 @@ exports.submitPublic = asyncHandler(async (req, res) => {
   }
 
   const rsvpData = buildRsvpData({ invitation, guest, payload, emailNormalized });
-  const existingRsvp = await findExistingRsvp(invitation, guest, emailNormalized, rsvpData.phoneE164);
-  await assertInvitationCapacity(invitation, existingRsvp, rsvpData.attendingCount, settings);
-  const { rsvp, statusCode, previousSnapshot } = await saveRsvp({ invitation, guest, emailNormalized, rsvpData, settings });
+  const { rsvp, statusCode, previousSnapshot } = await withInvitationRsvpWrite(invitation._id, async (fresh, session) => {
+    const current = getRsvpSettings(fresh);
+    if (current.deadline && new Date(current.deadline) < new Date()) {
+      throw Object.assign(new Error('La fecha limite para responder esta vencida'), { statusCode: 409 });
+    }
+    assertResponseAllowed(payload, current);
+    assertCustomAnswers(payload, current);
+    assertIdentityAllowed(emailNormalized, phoneDigits, current);
+    if ((fresh.accessMode === 'guest_list' || fresh.accessMode === 'specific_users') && !privateAccess) {
+      throw Object.assign(new Error('Vuelve a identificarte para confirmar'), { statusCode: 401 });
+    }
+    if (fresh.accessMode === 'specific_users' && !guestMatchesSpecificRules(guest, current)) {
+      throw Object.assign(new Error('Invitado no autorizado para esta invitacion'), { statusCode: 403 });
+    }
+    if (payload.response === 'confirmed' && requestedCompanions > allowedCompanionsFor(guest, current)) {
+      throw Object.assign(new Error('El numero de acompanantes excede lo permitido'), { statusCode: 400 });
+    }
+    const existingRsvp = await findExistingRsvp(fresh, guest, emailNormalized, rsvpData.phoneE164, session);
+    await assertInvitationCapacity(fresh, existingRsvp, rsvpData.attendingCount, session);
+    const saved = await saveRsvp({ rsvpData, settings: current, existingRsvp, session });
+    await updateGuestStatus(guest, payload.response, session);
+    return saved;
+  });
 
   await createRsvpActivity({
     invitation,
@@ -435,8 +423,6 @@ exports.submitPublic = asyncHandler(async (req, res) => {
     next: snapshotRsvp(rsvp),
     metadata: { updated: statusCode === 200 }
   });
-
-  await updateGuestStatus(guest, payload.response);
 
   if (invitation.owner?.email) {
     try {
@@ -528,28 +514,37 @@ exports.updateOwnInvitation = asyncHandler(async (req, res) => {
   if (payload.response === 'confirmed' && requestedCompanions > allowedCompanions) {
     const error = new Error('El numero de acompanantes excede lo permitido'); error.statusCode = 400; throw error;
   }
-  const existing = await Rsvp.findOne({ invitation: invitation._id, guest: guest._id });
-  if (existing && !settings.allowChangesUntilDeadline) {
-    const error = new Error('Esta invitacion no permite cambiar la respuesta'); error.statusCode = 409; throw error;
-  }
-  const rsvpData = buildRsvpData({ invitation, guest, payload, emailNormalized: normalizeEmail(guest.email) });
-  if (existing && payload.customAnswers === undefined) rsvpData.customAnswers = existing.customAnswers || [];
-  await assertInvitationCapacity(invitation, existing, rsvpData.attendingCount, settings);
-  const rsvp = await Rsvp.findOneAndUpdate(
-    { invitation: invitation._id, guest: guest._id },
-    rsvpData,
-    { new: true, upsert: true, setDefaultsOnInsert: true }
-  );
+  const { existing, rsvp, previousSnapshot } = await withInvitationRsvpWrite(invitation._id, async (fresh, session) => {
+    const current = getRsvpSettings(fresh);
+    if (current.deadline && new Date(current.deadline) < new Date()) {
+      throw Object.assign(new Error('La fecha limite para responder esta vencida'), { statusCode: 409 });
+    }
+    assertResponseAllowed(payload, current);
+    if (payload.response === 'confirmed' && requestedCompanions > allowedCompanionsFor(guest, current)) {
+      throw Object.assign(new Error('El numero de acompanantes excede lo permitido'), { statusCode: 400 });
+    }
+    const existing = await findExistingRsvp(fresh, guest, normalizeEmail(guest.email), undefined, session);
+    if (existing && !current.allowChangesUntilDeadline) {
+      throw Object.assign(new Error('Esta invitacion no permite cambiar la respuesta'), { statusCode: 409 });
+    }
+    const rsvpData = buildRsvpData({ invitation: fresh, guest, payload, emailNormalized: normalizeEmail(guest.email) });
+    if (existing && payload.customAnswers === undefined) rsvpData.customAnswers = existing.customAnswers || [];
+    assertCustomAnswers({ ...payload, customAnswers: rsvpData.customAnswers }, current);
+    await assertInvitationCapacity(fresh, existing, rsvpData.attendingCount, session);
+    const previousSnapshot = snapshotRsvp(existing);
+    const result = await saveRsvp({ rsvpData, settings: current, existingRsvp: existing, session });
+    await updateGuestStatus(guest, payload.response, session);
+    return { existing: Boolean(existing), rsvp: result.rsvp, previousSnapshot };
+  });
   await createRsvpActivity({
     invitation,
     guest,
     rsvp,
     action: existing ? 'updated' : payload.response,
-    previous: snapshotRsvp(existing),
+    previous: previousSnapshot,
     next: snapshotRsvp(rsvp),
     metadata: { source: 'guest_activity_center' }
   });
-  await updateGuestStatus(guest, payload.response);
   res.json({ rsvp, updated: Boolean(existing) });
 });
 

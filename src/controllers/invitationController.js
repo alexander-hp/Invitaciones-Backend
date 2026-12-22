@@ -19,6 +19,7 @@ const { requireEventAccess } = require('../utils/eventAccess');
 const VisualDesignRevision = require('../models/VisualDesignRevision');
 const { recordPublishedTemplateUsage } = require('./visualDesignTemplateController');
 const { signGuestSession, verifyGuestSessionForEvent } = require('../utils/guestSession');
+const { withInvitationRsvpWrite, assertInvitationCapacity } = require('../services/rsvpCapacity');
 
 async function buildUniqueSlug(source) {
   const base = slugify(source || 'invitacion', { lower: true, strict: true });
@@ -873,29 +874,6 @@ exports.selfRegisterGuest = asyncHandler(async (req, res) => {
 
   const { name, phone, email, companions, companionNames, notes, group, status } = req.validated.body;
 
-  // Plan limits verification
-  const ownerPlanUser = invitation.owner;
-  const limits = getEffectivePlanLimits(ownerPlanUser, event);
-  const currentGuestCount = await Guest.countDocuments({ owner: event.owner, event: event._id });
-  if (currentGuestCount >= limits.guests) {
-    const error = new Error(`Se ha alcanzado el límite máximo de ${limits.guests} invitados permitidos para tu plan.`);
-    error.statusCode = 402;
-    throw error;
-  }
-
-  // Section-specific max guests limit verification (if configured by the host)
-  const selfRegSection = invitation.content?.visualDesign?.sections?.find((s) => s.type === 'selfRegister' && s.enabled !== false);
-  const sectionMaxGuests = Number(selfRegSection?.pluginSettings?.maxGuests || 0);
-  if (sectionMaxGuests > 0) {
-    const assignedGroup = (group && group.trim()) || selfRegSection?.pluginSettings?.defaultGroup || 'Auto-registro';
-    const formGuestCount = await Guest.countDocuments({ owner: event.owner, event: event._id, group: assignedGroup });
-    if (formGuestCount >= sectionMaxGuests) {
-      const error = new Error(`Se ha alcanzado el cupo máximo de ${sectionMaxGuests} personas registradas por este formulario.`);
-      error.statusCode = 409;
-      throw error;
-    }
-  }
-
   const emailNormalized = email && email.trim() ? email.toLowerCase().trim() : undefined;
   const rawDigits = phone ? String(phone).replace(/\D/g, '') : '';
   let phoneNormalized = undefined;
@@ -905,55 +883,46 @@ exports.selfRegisterGuest = asyncHandler(async (req, res) => {
     else phoneNormalized = `+${rawDigits}`;
   }
 
-  // Check if a guest with this contact already exists in this event
-  let guest = null;
-  if (emailNormalized || phoneNormalized) {
+  const companionsCount = Number(companions || 0);
+  const guestStatus = ['confirmed', 'pending', 'declined'].includes(status) ? status : 'confirmed';
+  const { guest, isNew } = await withInvitationRsvpWrite(invitation._id, async (fresh, session) => {
+    const limits = getEffectivePlanLimits(invitation.owner, event);
     const contactOr = [];
     if (emailNormalized) contactOr.push({ email: emailNormalized });
     if (phoneNormalized) contactOr.push({ phone: phoneNormalized });
-    guest = await Guest.findOne({ owner: event.owner, event: event._id, $or: contactOr });
-  }
-
-  const companionsCount = Number(companions || 0);
-  const guestStatus = ['confirmed', 'pending', 'declined'].includes(status) ? status : 'confirmed';
-  const assignedGroup = (group && group.trim()) || 'Auto-registro';
-
-  let isNew = false;
-  if (guest) {
-    guest.name = name.trim();
-    if (emailNormalized) guest.email = emailNormalized;
-    if (phoneNormalized) guest.phone = phoneNormalized;
-    guest.status = guestStatus;
-    guest.allowedCompanions = Math.max(guest.allowedCompanions || 0, companionsCount);
-    if (!guest.group) guest.group = assignedGroup;
-    if (Array.isArray(companionNames) && companionNames.length > 0) {
-      const companionList = companionNames.map((cn) => ({ name: String(cn || '').trim() })).filter((c) => c.name);
-      if (companionList.length > 0) guest.companions = companionList;
+    let guest = contactOr.length ? await Guest.findOne({ owner: event.owner, event: event._id, $or: contactOr }).session(session) : null;
+    const isNew = !guest;
+    const selfRegSection = (fresh.publishedContent || fresh.content)?.visualDesign?.sections?.find(s => s.type === 'selfRegister' && s.enabled !== false);
+    const sectionMaxGuests = Number(selfRegSection?.pluginSettings?.maxGuests || 0);
+    const assignedGroup = (group && group.trim()) || selfRegSection?.pluginSettings?.defaultGroup || 'Auto-registro';
+    if (isNew && await Guest.countDocuments({ owner: event.owner, event: event._id }).session(session) >= limits.guests) {
+      throw Object.assign(new Error(`Se ha alcanzado el limite maximo de ${limits.guests} invitados permitidos para tu plan.`), { statusCode: 402 });
     }
-    await guest.save();
-  } else {
-    isNew = true;
+    if (isNew && sectionMaxGuests > 0 && await Guest.countDocuments({ owner: event.owner, event: event._id, group: assignedGroup }).session(session) >= sectionMaxGuests) {
+      throw Object.assign(new Error(`Se ha alcanzado el cupo maximo de ${sectionMaxGuests} personas registradas por este formulario.`), { statusCode: 409 });
+    }
+    const identity = [];
+    if (guest) identity.push({ guest: guest._id });
+    if (emailNormalized) identity.push({ emailNormalized });
+    const existingRsvp = identity.length ? await Rsvp.findOne({ invitation: fresh._id, $or: identity }).session(session) : null;
+    await assertInvitationCapacity(fresh, existingRsvp, guestStatus === 'confirmed' ? 1 + companionsCount : 0, session);
     const companionList = Array.isArray(companionNames)
       ? companionNames.map((cn) => ({ name: String(cn || '').trim() })).filter((c) => c.name)
       : [];
-
-    guest = await Guest.create({
-      owner: event.owner,
-      event: event._id,
-      name: name.trim(),
-      email: emailNormalized,
-      phone: phoneNormalized,
-      group: assignedGroup,
-      allowedCompanions: companionsCount,
-      companions: companionList,
-      status: guestStatus,
-      communicationStatus: 'confirmed'
-    });
-  }
-
-  // Sync RSVP record
-  try {
-    const existingRsvp = await Rsvp.findOne({ invitation: invitation._id, guest: guest._id });
+    if (guest) {
+      guest.name = name.trim();
+      if (emailNormalized) guest.email = emailNormalized;
+      if (phoneNormalized) guest.phone = phoneNormalized;
+      guest.status = guestStatus;
+      guest.allowedCompanions = Math.max(guest.allowedCompanions || 0, companionsCount);
+      if (!guest.group) guest.group = assignedGroup;
+      if (companionList.length) guest.companions = companionList;
+      await guest.save({ session });
+    } else {
+      [guest] = await Guest.create([{ owner: event.owner, event: event._id, name: name.trim(), email: emailNormalized,
+        phone: phoneNormalized, group: assignedGroup, allowedCompanions: companionsCount, companions: companionList,
+        status: guestStatus, communicationStatus: 'confirmed' }], { session });
+    }
     const rsvpData = {
       invitation: invitation._id,
       event: event._id,
@@ -961,7 +930,7 @@ exports.selfRegisterGuest = asyncHandler(async (req, res) => {
       name: guest.name,
       email: guest.email,
       emailNormalized: guest.email ? guest.email.toLowerCase().trim() : undefined,
-      response: guestStatus === 'declined' ? 'declined' : 'confirmed',
+      response: guestStatus === 'pending' ? 'maybe' : guestStatus,
       companions: companionsCount,
       companionNames: Array.isArray(companionNames) ? companionNames.filter(Boolean) : [],
       attendingCount: guestStatus === 'confirmed' ? (1 + companionsCount) : 0,
@@ -970,13 +939,12 @@ exports.selfRegisterGuest = asyncHandler(async (req, res) => {
 
     if (existingRsvp) {
       Object.assign(existingRsvp, rsvpData);
-      await existingRsvp.save();
+      await existingRsvp.save({ session });
     } else {
-      await Rsvp.create(rsvpData);
+      await Rsvp.create([rsvpData], { session });
     }
-  } catch (rsvpErr) {
-    console.warn('Error sincronizando RSVP en auto-registro:', rsvpErr.message);
-  }
+    return { guest, isNew };
+  });
 
   // Log activity
   try {

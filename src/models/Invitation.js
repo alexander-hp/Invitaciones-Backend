@@ -22,6 +22,7 @@ const invitationSchema = new mongoose.Schema({
   slug: { type: String, required: true, unique: true, lowercase: true, trim: true },
   status: { type: String, enum: ['draft', 'published', 'unpublished'], default: 'draft' },
   accessMode: { type: String, enum: ['open', 'public', 'guest_list', 'specific_users'], default: 'open' },
+  rsvpWriteVersion: { type: Number, select: false },
   rsvpSettings: {
     deadline: Date,
     allowMaybe: { type: Boolean, default: true },
