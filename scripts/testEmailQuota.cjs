@@ -98,6 +98,10 @@ async function main() {
     await assert.rejects(send(other, rejected, 'thanks'), { code: 'EMAIL_DAILY_LIMIT' });
     assert.deepEqual(await counters(other), [3, 2]);
     env.emailDailyOwnerLimit = 100;
+    env.emailDailyGlobalLimit = 1;
+    await assert.rejects(send(other, rejected, 'thanks'), { code: 'EMAIL_GLOBAL_DAILY_LIMIT' });
+    assert.deepEqual(await counters(other), [3, 2]);
+    env.emailDailyGlobalLimit = 10000;
     const expired = await makeEvent({ planExpiresAt: new Date(Date.now() - 86400000) });
     await assert.rejects(send(expired, await makeGuest(expired, 'expired@example.test')), { code: 'EMAIL_EVENT_UNAVAILABLE' });
     env.emailSendRateLimit = 1;

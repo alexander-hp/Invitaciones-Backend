@@ -28,6 +28,8 @@ async function reserveGlobalRate() {
     const second = Math.floor(Date.now() / 1000);
     try {
       await reserveCounter(`rate:${second}`, new Date((second + 120) * 1000), env.emailSendRateLimit, 'EMAIL_RATE_LIMIT', 'Hay muchos envíos de correo en este momento. Intenta de nuevo en unos segundos.');
+      const day = new Date().toISOString().slice(0, 10);
+      await reserveCounter(`global:${day}`, new Date(Date.parse(day + 'T00:00:00Z') + 2 * 86400000), env.emailDailyGlobalLimit, 'EMAIL_GLOBAL_DAILY_LIMIT', 'Se alcanzó el límite diario de correo del servicio. Intenta mañana.');
       return;
     } catch (error) {
       if (error.code !== 'EMAIL_RATE_LIMIT' || attempt >= 1) throw error;

@@ -73,6 +73,7 @@ module.exports = {
   emailReplyTo: process.env.EMAIL_REPLY_TO || '',
   emailConsentRequired: String(process.env.EMAIL_CONSENT_REQUIRED || 'false').toLowerCase() === 'true',
   emailDailyOwnerLimit: Math.max(1, Math.min(5000, Math.floor(Number(process.env.EMAIL_DAILY_OWNER_LIMIT) || 1000))),
+  emailDailyGlobalLimit: Math.max(1, Math.min(25000, Math.floor(Number(process.env.EMAIL_DAILY_GLOBAL_LIMIT) || 10000))),
   emailSendRateLimit: Math.max(1, Math.min(7, Math.floor(Number(process.env.EMAIL_SEND_RATE_LIMIT) || 5))),
   smtpHost: process.env.SMTP_HOST || '',
   smtpPort: Number(process.env.SMTP_PORT || 587),
