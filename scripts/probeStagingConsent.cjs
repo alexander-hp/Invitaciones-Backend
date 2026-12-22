@@ -78,7 +78,9 @@ async function main() {
   // over the deployed API and check the real public origin's CORS handling.
   const url = new URL(link[0]);
   const local = 'http://127.0.0.1:4000' + url.pathname + url.search;
-  assert.equal((await fetch(local)).status, 200);
+  const confirmation = await fetch(local);
+  assert.equal(confirmation.status, 200);
+  assert.equal(confirmation.headers.get('referrer-policy'), 'same-origin');
   assert.equal(await EmailSuppression.countDocuments({ addressHash: hash(email), scope: event.id }), 0);
   const posted = await fetch(local, { method: 'POST', headers: { Origin: 'https://d3rcpqu85e5dwp.cloudfront.net',
     'Content-Type': 'application/x-www-form-urlencoded' }, body: 'List-Unsubscribe=One-Click' });

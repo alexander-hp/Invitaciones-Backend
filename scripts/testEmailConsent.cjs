@@ -48,7 +48,9 @@ async function main() {
     await new Promise(resolve => server.once('listening', resolve));
     const token = consent.tokenFor(to, eventId);
     const url = `http://127.0.0.1:${server.address().port}/api/email-preferences/unsubscribe/${token}`;
-    assert.equal((await fetch(url)).status, 200);
+    const confirmation = await fetch(url);
+    assert.equal(confirmation.status, 200);
+    assert.equal(confirmation.headers.get('referrer-policy'), 'same-origin');
     assert.equal(await EmailSuppression.countDocuments(), 0);
     assert.equal((await fetch(url, { method: 'POST', headers: { Origin: 'https://api.example.test' }, body: 'List-Unsubscribe=One-Click' })).status, 200);
     await assert.rejects(email.sendMail(mail), { code: 'EMAIL_SUPPRESSED' });
