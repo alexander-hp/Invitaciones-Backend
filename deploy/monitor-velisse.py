@@ -76,13 +76,16 @@ def collect():
     vals['MemoryUsedPercent'] = memory_used(Path('/proc/meminfo').read_text())
     fs = os.statvfs('/')
     vals['DiskUsedPercent'] = 100 * (1 - fs.f_bavail / fs.f_blocks)
-    try:
-        props = dict(line.split('=', 1) for line in execute(['systemctl', 'show', 'velisse-staging-ses-feedback.service',
-                     '-p', 'Result', '-p', 'ExecMainStatus', '-p', 'ExecMainExitTimestampMonotonic']).splitlines())
-        timer = execute(['systemctl', 'is-active', 'velisse-staging-ses-feedback.timer']).strip() == 'active'
-        vals['StagingFeedbackHealthy'] = feedback_healthy(props, timer, time.monotonic())
-    except Exception:
-        vals['StagingFeedbackHealthy'] = 0
+    for environment in ('staging', 'production'):
+        metric = environment.capitalize() + 'FeedbackHealthy'
+        unit = f'velisse-{environment}-ses-feedback'
+        try:
+            props = dict(line.split('=', 1) for line in execute(['systemctl', 'show', unit + '.service',
+                         '-p', 'Result', '-p', 'ExecMainStatus', '-p', 'ExecMainExitTimestampMonotonic']).splitlines())
+            timer = execute(['systemctl', 'is-active', unit + '.timer']).strip() == 'active'
+            vals[metric] = feedback_healthy(props, timer, time.monotonic())
+        except Exception:
+            vals[metric] = 0
     for metric, bucket in BUCKETS.items():
         try:
             xml = aws_request('s3', f'https://{bucket}.s3.{REGION}.amazonaws.com/?list-type=2&prefix=daily%2F')

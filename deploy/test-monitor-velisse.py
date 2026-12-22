@@ -2,6 +2,7 @@ import datetime as dt
 import importlib.util
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location('monitor', Path(__file__).with_name('monitor-velisse.py'))
 monitor = importlib.util.module_from_spec(spec)
@@ -31,6 +32,16 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(monitor.latest_backup_age(xml, now, 'other'), monitor.MAX_AGE)
         with self.assertRaises(ValueError):
             monitor.latest_backup_age(xml.replace('false', 'true'), now, 'staging')
+
+    def test_publish_fixed_namespace_and_dimensions(self):
+        with patch.object(monitor, 'aws_request') as request:
+            monitor.publish({'StagingReady': 0, 'ProductionFeedbackHealthy': 1})
+        service, url, payload = request.call_args.args
+        self.assertEqual(service, 'monitoring')
+        self.assertEqual(url, 'https://monitoring.us-east-1.amazonaws.com/')
+        self.assertEqual(payload['Namespace'], 'Velisse/Operations')
+        self.assertEqual(payload['MetricData.member.1.Value'], 0)
+        self.assertEqual(payload['MetricData.member.2.Dimensions.member.1.Value'], 'velisse-prod')
 
 
 if __name__ == '__main__':

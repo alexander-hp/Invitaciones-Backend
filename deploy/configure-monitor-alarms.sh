@@ -6,6 +6,7 @@ test "$account" = 206004621859
 topic=arn:aws:sns:us-east-1:$account:velisse-operations-alerts
 for spec in 'StagingReady:LessThanThreshold:1:2' 'MemoryUsedPercent:GreaterThanOrEqualToThreshold:85:2' \
   'DiskUsedPercent:GreaterThanOrEqualToThreshold:80:2' 'StagingFeedbackHealthy:LessThanThreshold:1:2' \
+  'ProductionFeedbackHealthy:LessThanThreshold:1:2' \
   'StagingBackupAgeHours:GreaterThanOrEqualToThreshold:30:2' 'ProductionBackupAgeHours:GreaterThanOrEqualToThreshold:30:2'; do
   IFS=: read -r metric comparison threshold periods <<< "$spec"
   statistic=Maximum
