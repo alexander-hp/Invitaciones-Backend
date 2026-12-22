@@ -1,0 +1,14 @@
+[Unit]
+Description=Velisse production SES feedback worker
+After=docker.service network-online.target
+Requires=docker.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=/opt/velisse/secrets/production-feedback-release.env
+LoadCredentialEncrypted=sqs:/opt/velisse/secrets/production-feedback-sqs.cred
+LoadCredentialEncrypted=velisse-mongodb-prod:/opt/velisse/secrets/mongodb-prod.cred
+ExecStart=/opt/velisse/run-production-ses-feedback.sh
+UMask=0077
+Nice=10
+TimeoutStartSec=180

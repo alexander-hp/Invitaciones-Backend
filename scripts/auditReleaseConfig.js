@@ -27,6 +27,25 @@ function checkRelease(config, options) {
   check('external origins', config.externalAllowedOrigins.every(origin => publicHttps(origin, true)));
   check('Mongo configured explicitly', options.mongoConfigured);
   check('S3 bucket and media origin', config.s3Bucket && publicHttps(config.mediaPublicBaseUrl));
+  if (live) {
+    let isolatedMongo = false;
+    try {
+      const uri = new URL(config.mongoUri);
+      isolatedMongo = uri.protocol === 'mongodb+srv:' && uri.hostname === 'velisse-prod.4e5khpw.mongodb.net' &&
+        uri.pathname === '/velisse_prod' && uri.username === 'velisse_prod_app';
+    } catch { /* Missing or malformed production URI. */ }
+    check('production Mongo isolation', isolatedMongo);
+    check('production public origins', [config.clientUrl, config.frontendUrl, config.publicBaseUrl].every(value => {
+      try { return new URL(value).origin === 'https://velisse.kyndrasoft.com'; } catch { return false; }
+    }) && config.apiPublicBaseUrl?.replace(/\/$/, '') === 'https://api-velisse.kyndrasoft.com/api');
+    check('production media isolation', config.s3Bucket && !/staging|backup|web/i.test(config.s3Bucket) &&
+      !/staging|d3rcpqu85e5dwp/i.test(config.mediaPublicBaseUrl || ''));
+    check('explicit email consent', config.emailConsentRequired === true);
+    check('production SES sender and TLS', config.smtpHost === 'email-smtp.us-east-1.amazonaws.com' &&
+      !config.smtpService && ((config.smtpPort === 587 && config.smtpRequireTls) || (config.smtpPort === 465 && config.smtpSecure)) &&
+      /^(?:[^<>]*<)?invitaciones@mail\.velisse\.kyndrasoft\.com>?$/i.test(config.emailFrom || '') &&
+      config.emailReplyTo === 'soporte@kyndrasoft.com');
+  }
   check('Stripe mode and intended account', config.stripeMode === options.target &&
     keyMode(config.stripeSecretKey) === options.target && /^acct_[A-Za-z0-9]+$/.test(config.stripeExpectedAccountId));
   check('Stripe webhook secret and URL', /^whsec_/.test(config.stripeWebhookSecret) &&
