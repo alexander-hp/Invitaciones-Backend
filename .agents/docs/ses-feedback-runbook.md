@@ -19,6 +19,21 @@ checks pass.
   production. Production SMTP SES also enforces this automatically.
 - API_PUBLIC_BASE_URL must be the public HTTPS API URL including /api.
 
+## Support-requested opt-out
+
+After verifying the recipient's request, an authorized operator can run
+`node scripts/recordEmailOptOut.cjs staging --confirm-recipient-opt-out`
+or select `production` with the matching database credential.
+Provide the JSON object via stdin over a protected session (not a command
+argument or a shell history entry), with `email` and `eventId`. Use
+`eventId: "*"` only if the recipient asked to stop all Velisse mail.
+The script verifies the Atlas host and DB, confirms that an event exists
+for an event-specific request, records a permanent hashed suppression,
+and preserves previous complaint/bounce reasons. It does not log the
+recipient or permit unsuppressing an address. Keep the support request
+record in the restricted support system. Local regression:
+`node scripts/testManualEmailOptOut.cjs`.
+
 ## Feedback worker
 
 In us-east-1, SES configuration set velisse-transactional routes BOUNCE
