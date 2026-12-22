@@ -15,7 +15,7 @@ function createTransporter() {
 
   const baseConfig = env.smtpService
     ? { service: env.smtpService }
-    : { host: env.smtpHost, port: env.smtpPort, secure: env.smtpSecure };
+    : { host: env.smtpHost, port: env.smtpPort, secure: env.smtpSecure, requireTLS: env.smtpRequireTls };
 
   const auth = (env.smtpUser || env.smtpPass)
     ? {
@@ -55,7 +55,7 @@ async function sendMail({ to = env.emailTo, subject, text, html, replyTo, attach
     subject,
     text,
     html,
-    replyTo,
+    replyTo: replyTo || env.emailReplyTo || undefined,
     attachments
   });
 }

@@ -1,0 +1,23 @@
+openwa-velisse.kyndrasoft.com {
+  @operator remote_ip {$VELISSE_OPENWA_OPERATOR_IP}
+  handle @operator {
+    header {
+      Cache-Control "no-store"
+      X-Content-Type-Options nosniff
+      Referrer-Policy no-referrer
+      X-Frame-Options DENY
+    }
+    @api path /api/* /socket.io/*
+    handle @api {
+      reverse_proxy 127.0.0.1:2785
+    }
+    handle {
+      root * /srv/velisse-openwa-dashboard
+      try_files {path} /index.html
+      file_server
+    }
+  }
+  handle {
+    respond "Forbidden" 403
+  }
+}
