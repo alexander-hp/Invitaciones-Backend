@@ -1,0 +1,13 @@
+[Unit]
+Description=Velisse staging SES feedback worker
+After=docker.service network-online.target
+Requires=docker.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=/opt/velisse/secrets/staging-feedback-release.env
+LoadCredentialEncrypted=sqs:/opt/velisse/secrets/staging-feedback-sqs.cred
+ExecStart=/opt/velisse/run-staging-ses-feedback.sh
+UMask=0077
+Nice=10
+TimeoutStartSec=180

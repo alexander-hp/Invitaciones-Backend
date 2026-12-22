@@ -30,7 +30,7 @@ async function main() {
   owner = await User.create({ name: 'Owner QA', email: ownerEmail });
   event = await Event.create({ owner: owner.id, title: 'Member QA', date: new Date(Date.now() + 86400000 * 30), type: 'boda', plan: 'signature', planExpiresAt: new Date(Date.now() + 86400000) });
   const ownerToken = jwt.sign({ sub: owner.id }, env.jwtSecret, { expiresIn: '15m' });
-  const invitation = await request(`/events/${event.id}/members`, 'POST', ownerToken, { email: memberEmail, name: 'Member QA', role: 'client' }, 201);
+  const invitation = await request(`/events/${event.id}/members`, 'POST', ownerToken, { email: memberEmail, name: 'Member QA', role: 'client', emailConsent: true }, 201);
   assert.equal(invitation.inviteEmailSent, true);
   let message;
   for (let attempt = 0; attempt < 10; attempt++) {
