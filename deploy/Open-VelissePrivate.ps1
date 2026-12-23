@@ -19,4 +19,4 @@ $pacFile = Join-Path $PSScriptRoot 'velisse-private-access.pac'
 $pac = [Convert]::ToBase64String([IO.File]::ReadAllBytes($pacFile))
 $resolver = 'MAP openwa-velisse.kyndrasoft.com 10.203.194.1, MAP openwa-prod-velisse.kyndrasoft.com 10.203.194.1'
 # Dedicated Chrome profile: do not set machine-wide proxy, DNS or browser policy.
-Start-Process -FilePath $chrome -ArgumentList @("--user-data-dir=`"$profile`"", "--proxy-pac-url=data:application/x-ns-proxy-autoconfig;base64,$pac", "--host-resolver-rules=`"$resolver`"", $urls[$Environment])
+Start-Process -FilePath $chrome -ArgumentList @("--user-data-dir=`"$profile`"", "--proxy-pac-url=data:application/x-ns-proxy-autoconfig;base64,$pac", "--host-resolver-rules=`"$resolver`"", '--new-window', $urls[$Environment])
