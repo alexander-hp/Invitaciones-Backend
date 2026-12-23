@@ -16,7 +16,10 @@ function validPath(uri) {
 var spa = (function () { ${spaSource}\nreturn handler; }());
 function handler(event) {
   var request = event.request;
-  if (!approved(event) || !validPath(request.uri) || (request.method !== 'GET' && request.method !== 'HEAD')) return denied();
+  if (!approved(event) || (request.method !== 'GET' && request.method !== 'HEAD')) return denied();
+  // Exactly one bundled legacy demo has a non-ASCII filename.
+  if (request.uri === '/assets/demos/demo_cumplea%C3%B1os.html' || request.uri === '/assets/demos/demo_cumplea\\u00f1os.html') return request;
+  if (!validPath(request.uri)) return denied();
   if (/^\\/(?:deployment-inbox|public-app|media|api)(?:\\/|$)/.test(request.uri)) return denied();
   request = spa(event);
   var uri = request.uri;
