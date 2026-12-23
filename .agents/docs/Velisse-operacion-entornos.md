@@ -8,7 +8,7 @@ Estado verificado el 22 de diciembre de 2026. La beta de produccion todavia tien
 | Staging | https://d3rcpqu85e5dwp.cloudfront.net | Backend 24d1b3a, pruebas aisladas |
 | Dominio publico | https://velisse.kyndrasoft.com | Sitio de presentacion y paginas legales |
 | OpenWA staging | https://openwa-velisse.kyndrasoft.com/ | Panel protegido por IP, sesion QA |
-| OpenWA produccion | https://openwa-prod-velisse.kyndrasoft.com/ | DNS creado; TLS y sesion por verificar |
+| OpenWA produccion | https://openwa-prod-velisse.kyndrasoft.com/ | Contenedor saludable y clave creada; falta configurar HTTPS |
 
 ## Vincular el numero de WhatsApp
 
