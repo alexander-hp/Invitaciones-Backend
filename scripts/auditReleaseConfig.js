@@ -26,7 +26,7 @@ function checkRelease(config, options) {
   check('API_PUBLIC_BASE_URL', publicHttps(config.apiPublicBaseUrl) && /\/api\/?$/.test(config.apiPublicBaseUrl));
   check('external origins', config.externalAllowedOrigins.every(origin => publicHttps(origin, true)));
   check('Mongo configured explicitly', options.mongoConfigured);
-  check('S3 bucket and media origin', config.s3Bucket && publicHttps(config.mediaPublicBaseUrl));
+  check('S3 bucket and media origin', config.s3Bucket && (config.privateMediaEnabled || publicHttps(config.mediaPublicBaseUrl)));
   if (live) {
     let isolatedMongo = false;
     try {
@@ -37,9 +37,9 @@ function checkRelease(config, options) {
     check('production Mongo isolation', isolatedMongo);
     check('production public origins', [config.clientUrl, config.frontendUrl, config.publicBaseUrl].every(value => {
       try { return new URL(value).origin === 'https://velisse.kyndrasoft.com'; } catch { return false; }
-    }) && config.apiPublicBaseUrl?.replace(/\/$/, '') === 'https://api-velisse.kyndrasoft.com/api');
-    check('production media isolation', config.s3Bucket && !/staging|backup|web/i.test(config.s3Bucket) &&
-      !/staging|d3rcpqu85e5dwp/i.test(config.mediaPublicBaseUrl || ''));
+    }) && config.apiPublicBaseUrl?.replace(/\/$/, '') === 'https://velisse.kyndrasoft.com/api');
+    check('production media isolation', config.privateMediaEnabled === true && config.s3Bucket === 'kyndrasoft-velisse-prod-media' &&
+      !config.mediaPublicBaseUrl && (config.mediaLegacyBaseUrls || []).every(value => publicHttps(value) && !/staging|d3rcpqu85e5dwp/i.test(value)));
     check('explicit email consent', config.emailConsentRequired === true);
     check('production SES sender and TLS', config.smtpHost === 'email-smtp.us-east-1.amazonaws.com' &&
       !config.smtpService && ((config.smtpPort === 587 && config.smtpRequireTls) || (config.smtpPort === 465 && config.smtpSecure)) &&

@@ -34,8 +34,8 @@ assert(!publicHttps('https://velisse.staging-domain.com/?token=secret'));
 assert(!publicHttps('https://example.com'));
 const liveConfig = { ...config, mongoUri: 'mongodb+srv://velisse_prod_app:fixture@velisse-prod.4e5khpw.mongodb.net/velisse_prod',
   clientUrl: 'https://velisse.kyndrasoft.com', frontendUrl: 'https://velisse.kyndrasoft.com', publicBaseUrl: 'https://velisse.kyndrasoft.com',
-  apiPublicBaseUrl: 'https://api-velisse.kyndrasoft.com/api', s3Bucket: 'kyndrasoft-velisse-prod-media',
-  mediaPublicBaseUrl: 'https://media-velisse.kyndrasoft.com', stripeMode: 'live', stripeSecretKey: 'rk_live_fixture',
+  apiPublicBaseUrl: 'https://velisse.kyndrasoft.com/api', s3Bucket: 'kyndrasoft-velisse-prod-media',
+  mediaPublicBaseUrl: '', privateMediaEnabled: true, mediaLegacyBaseUrls: ['https://d3qkhrbm36g9qm.cloudfront.net/media'], stripeMode: 'live', stripeSecretKey: 'rk_live_fixture',
   stripeExpectedAccountId: 'acct_fixture', emailConsentRequired: true, smtpHost: 'email-smtp.us-east-1.amazonaws.com',
   smtpPort: 587, smtpRequireTls: true, emailFrom: 'Velisse <invitaciones@mail.velisse.kyndrasoft.com>', emailReplyTo: 'soporte@kyndrasoft.com' };
 const liveOptions = { ...options, target: 'live', webhookUrl: 'https://api-velisse.kyndrasoft.com/webhook' };
@@ -45,6 +45,8 @@ for (const incompatible of [
   { mongoUri: 'mongodb+srv://velisse_prod_app:fixture@velisse-prod.4e5khpw.mongodb.net/velisse_staging' },
   { s3Bucket: 'kyndrasoft-velisse-staging-media' },
   { apiPublicBaseUrl: 'https://d3rcpqu85e5dwp.cloudfront.net/api' },
+  { privateMediaEnabled: false }, { mediaPublicBaseUrl: 'https://media-velisse.kyndrasoft.com' },
+  { mediaLegacyBaseUrls: ['https://d3rcpqu85e5dwp.cloudfront.net/media'] },
   { emailConsentRequired: false }, { smtpHost: 'velisse-staging-mailpit' }, { smtpRequireTls: false }
 ]) assert(!checkRelease({ ...liveConfig, ...incompatible }, liveOptions).ready);
 console.log('Release config rejects wrong mode, URLs, missing provider secrets and invalid catalog: OK');
