@@ -14,6 +14,7 @@ const { identifyExternalGuest } = require('../utils/externalGuestIdentity');
 const { initialModerationStatus } = require('../utils/moderation');
 const { deriveSongPriority } = require('../utils/songQueue');
 const { logEventActivity } = require('../services/eventLogService');
+const privateMedia = require('../services/privateMedia');
 
 function normalizeEmail(email) {
   return email ? String(email).toLowerCase().trim() : '';
@@ -272,7 +273,7 @@ exports.config = asyncHandler(async (req, res) => {
     .select('publicName message type status visibility createdAt reviewedAt')
     .sort('-createdAt')
     .limit(50);
-  res.json({ event: { ...publicEvent(event), dedications: dedications.map(dedicationController.publicDedication) } });
+  res.json({ event: privateMedia.signTree({ ...publicEvent(event), dedications: dedications.map(dedicationController.publicDedication) }, { owners: [event.owner], event: event._id }) });
 });
 
 exports.assets = asyncHandler(async (req, res) => {
@@ -283,7 +284,7 @@ exports.assets = asyncHandler(async (req, res) => {
     error.statusCode = 400;
     throw error;
   }
-  res.json({ type, assets: assetPayload(event, type) });
+  res.json({ type, assets: privateMedia.signTree(assetPayload(event, type), { owners: [event.owner], event: event._id }) });
 });
 
 exports.identifyGuest = asyncHandler(async (req, res) => {
@@ -309,7 +310,7 @@ exports.myStatus = asyncHandler(async (req, res) => {
   res.json({
     guest: publicGuest(guest),
     rsvp: publicRsvp(rsvp),
-    albumUploads: albumUploads.map(publicAlbumAsset),
+    albumUploads: privateMedia.albumView(albumUploads.map(publicAlbumAsset), albumUploads),
     songRequests: songRequests.map(publicSongRequest),
     dedications: dedications.map(dedicationController.publicDedication)
   });
@@ -448,11 +449,11 @@ exports.gifts = asyncHandler(async (req, res) => {
   const event = await getPublicEvent(req.params.portalSlug);
   const content = safeContent(event);
   res.json({
-    gifts: {
+    gifts: privateMedia.signTree({
       giftRegistry: content.giftRegistry,
       digitalEnvelope: content.digitalEnvelope,
       giftSettings: content.giftSettings
-    }
+    }, { owners: [event.owner], event: event._id })
   });
 });
 

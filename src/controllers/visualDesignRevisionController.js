@@ -3,6 +3,7 @@ const Event = require('../models/Event');
 const VisualDesignRevision = require('../models/VisualDesignRevision');
 const { getEffectivePlanLimits } = require('../config/plans');
 const asyncHandler = require('../utils/asyncHandler');
+const privateMedia = require('../services/privateMedia');
 
 async function ownedInvitation(id, owner) {
   const invitation = await Invitation.findOne({ _id: id, owner });
@@ -27,7 +28,7 @@ exports.list = asyncHandler(async (req, res) => {
     .select('label design createdAt updatedAt')
     .sort('-createdAt')
     .limit(maxRevisions);
-  res.json({ revisions, maxRevisions });
+  res.json({ revisions: await privateMedia.invitationView(revisions, invitation, privateMedia.PRIVATE_SECONDS), maxRevisions });
 });
 
 exports.create = asyncHandler(async (req, res) => {
@@ -45,7 +46,7 @@ exports.create = asyncHandler(async (req, res) => {
     .skip(maxRevisions)
     .select('_id');
   if (stale.length) await VisualDesignRevision.deleteMany({ _id: { $in: stale.map((item) => item._id) } });
-  res.status(201).json({ revision, maxRevisions });
+  res.status(201).json({ revision: await privateMedia.invitationView(revision, invitation, privateMedia.PRIVATE_SECONDS), maxRevisions });
 });
 
 exports.restore = asyncHandler(async (req, res) => {
@@ -64,7 +65,7 @@ exports.restore = asyncHandler(async (req, res) => {
   invitation.content.visualDesignDraft = revision.design;
   invitation.markModified('content.visualDesignDraft');
   await invitation.save();
-  res.json({ invitation, revision });
+  res.json(await privateMedia.invitationView({ invitation, revision }, invitation, privateMedia.PRIVATE_SECONDS));
 });
 
 exports.remove = asyncHandler(async (req, res) => {

@@ -6,6 +6,7 @@ const Payment = require('../models/Payment');
 const SystemSetting = require('../models/SystemSetting');
 const mongoose = require('mongoose');
 const asyncHandler = require('../utils/asyncHandler');
+const privateMedia = require('../services/privateMedia');
 
 async function resolveEventPaymentAmount(event) {
   if (!event?._id) {
@@ -597,7 +598,7 @@ exports.catalog = asyncHandler(async (req, res) => {
     .lean();
 
   res.json({
-    templates,
+    templates: templates.map(template => privateMedia.publicTemplate(template)),
     total: templates.length,
     creatorRewardPolicy: {
       percent: 5,
@@ -611,7 +612,7 @@ exports.catalog = asyncHandler(async (req, res) => {
  */
 exports.list = asyncHandler(async (req, res) => {
   const templates = await VisualDesignTemplate.find({ owner: req.user._id, systemKey: { $exists: false } }).sort('-updatedAt');
-  res.json({ templates });
+  res.json({ templates: privateMedia.ownerView(templates, req.user._id) });
 });
 
 /**
@@ -657,7 +658,7 @@ exports.create = asyncHandler(async (req, res) => {
     existing.status = status;
     await existing.save();
     return res.json({
-      template: existing,
+      template: privateMedia.ownerView(existing, owner),
       message: status === 'pending'
         ? '¡Plantilla actualizada y enviada a moderación!'
         : '¡Plantilla actualizada con éxito en el catálogo!'
@@ -666,7 +667,7 @@ exports.create = asyncHandler(async (req, res) => {
 
   const template = await VisualDesignTemplate.create(templatePayload);
   res.status(201).json({
-    template,
+    template: privateMedia.ownerView(template, owner),
     message: status === 'pending'
       ? '¡Plantilla enviada a revisión! El equipo de moderación la aprobará en breve para que esté disponible en el catálogo comunitario.'
       : '¡Plantilla publicada con éxito! Ya está disponible en el catálogo comunitario con 5% de comisión para ti.'
@@ -734,7 +735,7 @@ exports.useTemplate = asyncHandler(async (req, res) => {
   }
 
   res.json({
-    template,
+    template: template.isPublic ? privateMedia.publicTemplate(template, privateMedia.PRIVATE_SECONDS) : privateMedia.ownerView(template, template.owner),
     rewardNotice: template.systemKey ? 'Plantilla del catálogo oficial, sin comisión comunitaria.' : `Esta plantilla otorga ${template.authorRewardPercent ?? 5}% de comisión a ${template.authorName || 'el creador'}.`
   });
 });
@@ -758,7 +759,7 @@ exports.update = asyncHandler(async (req, res) => {
   const approved = req.user.role === 'admin' || setting === null || Boolean(setting.value);
   Object.assign(template, body, { status: wantsPublic ? (approved ? 'published' : 'pending') : 'draft', isPublic: wantsPublic && approved });
   await template.save();
-  res.json({ template });
+  res.json({ template: privateMedia.ownerView(template, req.user._id) });
 });
 
 /**
@@ -877,7 +878,7 @@ exports.adminList = asyncHandler(async (req, res) => {
   };
 
   res.json({
-    templates,
+    templates: templates.map(template => privateMedia.ownerView(template, template.owner?._id || template.owner)),
     counts,
     total: templates.length
   });

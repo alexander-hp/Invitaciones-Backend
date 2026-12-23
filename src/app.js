@@ -93,6 +93,18 @@ app.use(express.json({
 }));
 app.use(express.urlencoded({ extended: true }));
 
+// Never persist temporary read tickets copied back from editor/API responses.
+app.use((req, _res, next) => {
+  if (req.body && env.privateMediaEnabled && /^(POST|PATCH|PUT)$/.test(req.method) && /^\/api\/(?:invitations|events|visual-design-templates|templates|assets|guests)(?:\/|$)/.test(req.path)) {
+    req.body = require('./services/privateMedia').canonicalize(req.body);
+  }
+  next();
+});
+app.use('/api', (_req, res, next) => {
+  if (env.privateMediaEnabled) res.set('Cache-Control', 'private, no-store');
+  next();
+});
+
 const fs = require('fs');
 const path = require('path');
 

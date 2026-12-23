@@ -39,6 +39,8 @@ module.exports = {
   awsRegion: process.env.AWS_REGION || 'us-east-1',
   s3Bucket: process.env.AWS_S3_BUCKET || '',
   mediaPublicBaseUrl: process.env.MEDIA_PUBLIC_BASE_URL || '',
+  privateMediaEnabled: process.env.PRIVATE_MEDIA_ENABLED === 'true',
+  mediaLegacyBaseUrls: String(process.env.MEDIA_LEGACY_BASE_URLS || '').split(',').map(value => value.trim()).filter(Boolean),
   unsplashAccessKey: process.env.UNSPLASH_ACCESS_KEY || '',
   stripeSecretKey: process.env.STRIPE_SECRET_KEY || '',
   stripeWebhookSecret: process.env.STRIPE_WEBHOOK_SECRET || '',

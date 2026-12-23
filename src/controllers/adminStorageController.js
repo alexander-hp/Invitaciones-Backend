@@ -41,6 +41,7 @@ function extractS3KeyFromUrl(url) {
     return trimmed.replace(/^\/+/, '') || null;
   }
   try {
+    if (env.privateMediaEnabled) return require('../services/privateMedia').parseReference(trimmed)?.key || null;
     const parsed = new URL(trimmed);
     const host = parsed.hostname.toLowerCase();
     const bucket = String(env.s3Bucket || '').toLowerCase();

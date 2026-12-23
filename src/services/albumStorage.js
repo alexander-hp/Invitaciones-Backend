@@ -6,6 +6,7 @@ const AlbumAsset = require('../models/AlbumAsset');
 const env = require('../config/env');
 const { getEffectivePlanLimits, assertEffectivePlanFeature } = require('../config/plans');
 const { assertPublicEventAvailable } = require('../utils/publicEventValidity');
+const privateMedia = require('./privateMedia');
 
 const s3 = new S3Client({ region: env.awsRegion });
 const MAX_IMAGE_SIZE = 8 * 1024 * 1024;
@@ -58,7 +59,7 @@ async function createAlbumAsset(file, eventId, data) {
     uploaded = true;
     const base = env.mediaPublicBaseUrl || `https://${env.s3Bucket}.s3.${env.awsRegion}.amazonaws.com`;
     return await AlbumAsset.create({
-      ...data, owner: event.owner, event: event._id, key, size, url: `${base.replace(/\/$/, '')}/${key}`
+      ...data, owner: event.owner, event: event._id, key, size, url: env.privateMediaEnabled ? privateMedia.reference(key) : `${base.replace(/\/$/, '')}/${key}`
     });
   } catch (error) {
     if (uploaded) {

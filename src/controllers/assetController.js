@@ -6,6 +6,7 @@ const WhatsAppMediaAsset = require('../models/WhatsAppMediaAsset');
 const asyncHandler = require('../utils/asyncHandler');
 const { requireEventAccess } = require('../utils/eventAccess');
 const { requestPublicMedia } = require('../utils/publicMediaRequest');
+const privateMedia = require('../services/privateMedia');
 
 const s3 = new S3Client({ region: env.awsRegion });
 const IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
@@ -96,6 +97,7 @@ function assertMediaAllowed({ folder, contentType, size }) {
 }
 
 function buildPublicUrl(key) {
+  if (env.privateMediaEnabled) return privateMedia.reference(key);
   const baseUrl = env.mediaPublicBaseUrl;
   if (baseUrl) return `${baseUrl.replace(/\/$/, '')}/${key}`;
   return `https://${env.s3Bucket}.s3.${env.awsRegion}.amazonaws.com/${key}`;
@@ -167,7 +169,14 @@ function isTrustedExportImageUrl(value) {
 }
 
 exports.exportImage = asyncHandler(async (req, res) => {
-  const url = String(req.validated.query.url || '').trim();
+  let url = String(req.validated.query.url || '').trim();
+  if (env.privateMediaEnabled) {
+    const media = privateMedia.parseReference(url);
+    if (!media) return res.status(400).json({ message: 'La imagen no pertenece al almacenamiento configurado' });
+    const ticket = new URL(url).searchParams.get('ticket');
+    if (media.owner !== String(req.user._id) && !privateMedia.verifyTicket(media.key, ticket)) return res.sendStatus(404);
+    url = await privateMedia.downloadUrl(media.key);
+  }
   if (!isTrustedExportImageUrl(url)) {
     const error = new Error('La imagen no pertenece al almacenamiento configurado');
     error.statusCode = 400;
@@ -202,7 +211,15 @@ exports.inspectUrl = asyncHandler(async (req, res) => {
   }
 
   const warnings = [];
-  const response = await fetchUrlMetadata(url);
+  let targetUrl = url;
+  if (env.privateMediaEnabled) {
+    const ref = privateMedia.parseReference(url);
+    if (ref) {
+      if (ref.owner !== String(req.user._id)) return res.sendStatus(404);
+      targetUrl = await privateMedia.downloadUrl(ref.key, 'HEAD');
+    }
+  }
+  const response = await fetchUrlMetadata(targetUrl);
   if (!response) {
     const error = new Error('No se pudo consultar la URL');
     error.statusCode = 400;
@@ -233,7 +250,7 @@ exports.inspectUrl = asyncHandler(async (req, res) => {
     filename,
     size,
     previewKind: inspectPreviewKind(type),
-    previewUrl: url,
+    previewUrl: env.privateMediaEnabled && privateMedia.parseReference(url) ? privateMedia.uploadReference(privateMedia.parseReference(url).key) : url,
     warnings
   });
 });
@@ -261,16 +278,19 @@ exports.createUploadUrl = asyncHandler(async (req, res) => {
     throw error;
   }
   if (folder === 'whatsapp-media') {
+    if (env.privateMediaEnabled && !event) return res.status(400).json({ message: 'Selecciona un evento para subir el adjunto' });
     assertEffectivePlanFeature(ownerPlanUser, event, 'attachments', 'Los archivos adjuntos en mensajería están disponibles desde el plan Essential');
   }
 
   const safeName = fileName.replace(/[^a-zA-Z0-9._-]/g, '-');
   const assetOwner = event ? event.owner : req.user._id;
-  const key = `${folder}/${assetOwner}/${Date.now()}-${safeName}`;
-  const command = new PutObjectCommand({ Bucket: env.s3Bucket, Key: key, ContentType: contentType });
+  const scope = env.privateMediaEnabled && event ? `${event._id}/` : '';
+  const key = `${folder}/${assetOwner}/${scope}${require('node:crypto').randomUUID()}-${safeName}`;
+  if (env.privateMediaEnabled && !size) return res.status(400).json({ message: 'Indica el tamano del archivo' });
+  const command = new PutObjectCommand({ Bucket: env.s3Bucket, Key: key, ContentType: contentType, ...(env.privateMediaEnabled ? { ContentLength: size } : {}) });
   let uploadUrl;
   try {
-    uploadUrl = await getSignedUrl(s3, command, { expiresIn: 300 });
+    uploadUrl = await getSignedUrl(s3, command, { expiresIn: 300, ...(env.privateMediaEnabled ? { signableHeaders: new Set(['content-type', 'content-length']) } : {}) });
   } catch (error) {
     console.warn('S3 presigned URL failed:', {
       bucketConfigured: Boolean(env.s3Bucket),
@@ -283,7 +303,16 @@ exports.createUploadUrl = asyncHandler(async (req, res) => {
     throw signingError;
   }
 
-  res.json({ key, uploadUrl, publicUrl: buildPublicUrl(key) });
+  res.json({ key, uploadUrl, publicUrl: privateMedia.uploadReference(key) || buildPublicUrl(key) });
+});
+
+exports.readPrivateMedia = asyncHandler(async (req, res) => {
+  const key = req.params[0];
+  res.set('Cache-Control', 'private, no-store');
+  res.set('Referrer-Policy', 'no-referrer');
+  if (!env.privateMediaEnabled || !privateMedia.verifyTicket(key, req.query.ticket)) return res.sendStatus(404);
+  if (!['GET','HEAD'].includes(req.method)) return res.sendStatus(405);
+  res.redirect(302, await privateMedia.downloadUrl(key, req.method));
 });
 
 exports.searchImages = asyncHandler(async (req, res) => {
@@ -344,6 +373,10 @@ exports.createWhatsAppMedia = asyncHandler(async (req, res) => {
   assertEffectivePlanFeature(ownerPlanUser, event, 'attachments', 'Los archivos adjuntos en mensajería están disponibles desde el plan Essential');
 
   const payload = req.validated.body;
+  if (env.privateMediaEnabled) {
+    const media = privateMedia.parseReference(payload.url);
+    if (!media || media.key !== payload.key || media.folder !== 'whatsapp-media' || media.owner !== String(event.owner) || media.event !== String(event._id)) return res.status(400).json({ message: 'Adjunto no autorizado' });
+  }
   const asset = await WhatsAppMediaAsset.create({
     owner: event.owner,
     event: event._id,
@@ -356,7 +389,7 @@ exports.createWhatsAppMedia = asyncHandler(async (req, res) => {
     caption: payload.caption
   });
 
-  res.status(201).json({ asset });
+  res.status(201).json({ asset: privateMedia.albumView(asset, [asset], privateMedia.PRIVATE_SECONDS) });
 });
 
 exports.listWhatsAppMedia = asyncHandler(async (req, res) => {
@@ -364,7 +397,7 @@ exports.listWhatsAppMedia = asyncHandler(async (req, res) => {
   assertEffectivePlanFeature(ownerPlanUser, event, 'attachments', 'Los archivos adjuntos en mensajería están disponibles desde el plan Essential');
 
   const assets = await WhatsAppMediaAsset.find({ owner: event.owner, event: event._id, active: true }).sort('-createdAt');
-  res.json({ assets });
+  res.json({ assets: privateMedia.albumView(assets, assets, privateMedia.PRIVATE_SECONDS) });
 });
 
 exports.deleteWhatsAppMedia = asyncHandler(async (req, res) => {

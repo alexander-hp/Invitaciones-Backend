@@ -20,6 +20,7 @@ const VisualDesignRevision = require('../models/VisualDesignRevision');
 const { recordPublishedTemplateUsage } = require('./visualDesignTemplateController');
 const { signGuestSession, verifyGuestSessionForEvent } = require('../utils/guestSession');
 const { withInvitationRsvpWrite, assertInvitationCapacity } = require('../services/rsvpCapacity');
+const privateMedia = require('../services/privateMedia');
 
 async function buildUniqueSlug(source) {
   const base = slugify(source || 'invitacion', { lower: true, strict: true });
@@ -158,7 +159,9 @@ function buildAccessGateData(invitation) {
   const isPublished = invitation.status === 'published' && Object.keys(publishedContent).length > 0;
   const content = isPublished ? publishedContent : (Object.keys(publishedContent).length ? publishedContent : baseContent);
   const visualDesign = (isPublished ? publishedContent.visualDesign : null) || baseContent.visualDesign || baseContent.visualDesignDraft || publishedContent.visualDesign || {};
-  const rawAccessScreen = isPublished && (publishedContent.accessScreen || publishedContent.visualDesign?.accessScreen)
+  const rawAccessScreen = env.privateMediaEnabled
+    ? { ...(publishedContent.visualDesign?.accessScreen || {}), ...(publishedContent.accessScreen || {}) }
+    : isPublished && (publishedContent.accessScreen || publishedContent.visualDesign?.accessScreen)
     ? {
       ...(baseContent.visualDesign?.accessScreen || {}),
       ...(baseContent.accessScreen || {}),
@@ -198,7 +201,7 @@ function buildAccessGateData(invitation) {
     || (invitation.template && invitation.template !== 'visual-builder' ? invitation.template : null)
     || 'envelope-cards';
 
-  return {
+  const gate = {
     slug: invitation.slug,
     eventTitle: invitation.event?.title || content.headline || 'Acceso al Evento',
     accessMode: invitation.accessMode,
@@ -209,6 +212,14 @@ function buildAccessGateData(invitation) {
     coverImageUrl: content.coverImageUrl || null,
     template: effectiveTemplate
   };
+  // Only the deliberately published gate artwork is readable before guest identification.
+  if (env.privateMediaEnabled) {
+    const published = invitation.publishedContent;
+    const owner = invitation.owner?._id || invitation.owner;
+    const allowed = published ? privateMedia.referencedKeys({ cover: published.coverImageUrl, access: published.accessScreen, visualAccess: published.visualDesign?.accessScreen }, owner) : [];
+    return privateMedia.signTree(gate, { keys: allowed });
+  }
+  return gate;
 }
 
 function publicGuest(guest) {
@@ -375,7 +386,8 @@ async function assertInvitationPlanLimits(user, event, payload) {
 
 exports.list = asyncHandler(async (req, res) => {
   const invitations = await Invitation.find({ owner: req.user._id }).populate('event template').sort('-createdAt');
-  res.json({ invitations });
+  if (env.privateMediaEnabled) res.set('Cache-Control', 'private, no-store');
+  res.json({ invitations: await Promise.all(invitations.map(invitation => privateMedia.invitationView(invitation, invitation, privateMedia.PRIVATE_SECONDS))) });
 });
 
 exports.previewBySlug = asyncHandler(async (req, res) => {
@@ -396,7 +408,8 @@ exports.previewBySlug = asyncHandler(async (req, res) => {
   }
 
   const limits = getEffectivePlanLimits(invitation.owner, invitation.event);
-  res.json({ invitation: publicInvitation(invitation, { allowWhiteLabel: Boolean(limits.whiteLabel), useDraft: true }) });
+  if (env.privateMediaEnabled) res.set('Cache-Control', 'private, no-store');
+  res.json({ invitation: await privateMedia.invitationView(publicInvitation(invitation, { allowWhiteLabel: Boolean(limits.whiteLabel), useDraft: true }), invitation, privateMedia.PRIVATE_SECONDS, !isOwner) });
 });
 
 exports.create = asyncHandler(async (req, res) => {
@@ -456,7 +469,7 @@ exports.create = asyncHandler(async (req, res) => {
   content.sectionSettings = sectionSettings;
 
   const invitation = await Invitation.create({ ...payload, content, owner: req.user._id, slug });
-  res.status(201).json({ invitation, publicUrl: `${env.publicBaseUrl}/i/${invitation.slug}` });
+  res.status(201).json({ invitation: await privateMedia.invitationView(invitation, invitation, privateMedia.PRIVATE_SECONDS), publicUrl: `${env.publicBaseUrl}/i/${invitation.slug}` });
 });
 
 exports.update = asyncHandler(async (req, res) => {
@@ -505,7 +518,7 @@ exports.update = asyncHandler(async (req, res) => {
     error.statusCode = 404;
     throw error;
   }
-  res.json({ invitation });
+  res.json({ invitation: await privateMedia.invitationView(invitation, invitation, privateMedia.PRIVATE_SECONDS) });
 });
 
 exports.publish = asyncHandler(async (req, res) => {
@@ -579,7 +592,7 @@ exports.publish = asyncHandler(async (req, res) => {
       console.warn('Invitation published email failed:', error.message);
     }
   }
-  res.json({ invitation, publicUrl });
+  res.json({ invitation: await privateMedia.invitationView(invitation, invitation, privateMedia.PRIVATE_SECONDS), publicUrl });
 });
 
 exports.unpublish = asyncHandler(async (req, res) => {
@@ -589,7 +602,7 @@ exports.unpublish = asyncHandler(async (req, res) => {
     error.statusCode = 404;
     throw error;
   }
-  res.json({ invitation });
+  res.json({ invitation: await privateMedia.invitationView(invitation, invitation, privateMedia.PRIVATE_SECONDS) });
 });
 
 exports.remove = asyncHandler(async (req, res) => {
@@ -661,7 +674,22 @@ exports.publicBySlug = asyncHandler(async (req, res) => {
     }
   }
   const limits = getEffectivePlanLimits(invitation.owner, invitation.event);
-  res.json({ invitation: publicInvitation(invitation, { allowWhiteLabel: limits.whiteLabel }) });
+  const view = publicInvitation(invitation, { allowWhiteLabel: limits.whiteLabel });
+  if (env.privateMediaEnabled) {
+    res.set('Cache-Control', 'private, no-store');
+    view.content = privateMedia.publicContent(view.content);
+    if (view.rsvpSettings) {
+      view.rsvpSettings = plainInvitationContent(view.rsvpSettings);
+      for (const field of ['allowedGuestIds', 'allowedRoles', 'allowedGroups', 'allowedEmails', 'allowedPhones']) delete view.rsvpSettings[field];
+    }
+    // A legacy published invitation without a snapshot must be republished before signing its media.
+    if (!invitation.publishedContent) {
+      const error = new Error('Esta invitacion requiere republicarse para activar sus archivos.');
+      error.statusCode = 404;
+      throw error;
+    }
+  }
+  res.json({ invitation: await privateMedia.invitationView(view, invitation, privateMedia.PUBLIC_SECONDS, true) });
 });
 
 exports.requirePublicAccess = asyncHandler(async (req, _res, next) => {
@@ -701,7 +729,9 @@ exports.guestAccess = asyncHandler(async (req, res) => {
   const baseContent = plainInvitationContent(invitation.content || {});
   const content = Object.keys(publishedContent).length ? publishedContent : baseContent;
   const isPublished = invitation.status === 'published' && Object.keys(publishedContent).length > 0;
-  const accessScreen = isPublished && (publishedContent.accessScreen || publishedContent.visualDesign?.accessScreen)
+  const accessScreen = env.privateMediaEnabled
+    ? { ...(publishedContent.visualDesign?.accessScreen || {}), ...(publishedContent.accessScreen || {}) }
+    : isPublished && (publishedContent.accessScreen || publishedContent.visualDesign?.accessScreen)
     ? {
       ...(baseContent.visualDesign?.accessScreen || {}),
       ...(baseContent.accessScreen || {}),
@@ -854,7 +884,7 @@ exports.guestActivity = asyncHandler(async (req, res) => {
     SongRequest.find({ event: event._id, guest: guest._id, $or: [{ invitation: invitation._id }, { invitation: { $exists: false } }] }).sort('-createdAt').limit(100),
     Dedication.find({ event: event._id, invitation: invitation._id, guest: guest._id }).sort('-createdAt').limit(100)
   ]);
-  res.json(publicGuestActivity({ guest, rsvp, albumUploads, songRequests, dedications }));
+  res.json(privateMedia.albumView(publicGuestActivity({ guest, rsvp, albumUploads, songRequests, dedications }), albumUploads));
 });
 
 exports.selfRegisterGuest = asyncHandler(async (req, res) => {

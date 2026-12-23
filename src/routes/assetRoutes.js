@@ -4,6 +4,8 @@ const { protect } = require('../middleware/auth');
 const { validate, z } = require('../utils/validate');
 
 const router = express.Router();
+// Media bytes stay in S3; this endpoint accepts only a short-lived object-bound ticket.
+router.get('/file/*', controller.readPrivateMedia);
 const mediaTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'audio/mpeg', 'audio/mp3', 'audio/wav', 'video/mp4', 'video/webm', 'video/quicktime', 'application/pdf'];
 
 const uploadUrlBody = z.object({

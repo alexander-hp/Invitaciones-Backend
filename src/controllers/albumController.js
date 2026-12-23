@@ -9,12 +9,14 @@ const { verifyGuestSession, verifyGuestSessionForEvent } = require('../utils/gue
 const { initialModerationStatus, notifyReviewStatus } = require('../utils/moderation');
 const { requireEventAccess } = require('../utils/eventAccess');
 const { logEventActivity } = require('../services/eventLogService');
+const privateMedia = require('../services/privateMedia');
 
 
 
 exports.uploadPublic = asyncHandler(async (req, res) => {
-  const invitation = await Invitation.findOne({ slug: req.params.slug, status: 'published' }).select('owner event slug content');
-  if (!invitation || !invitation.content?.privateAlbumEnabled) {
+  const invitation = await Invitation.findOne({ slug: req.params.slug, status: 'published' }).select('owner event slug content publishedContent');
+  const content = invitation?.publishedContent || invitation?.content;
+  if (!invitation || !content?.privateAlbumEnabled) {
     const error = new Error('Album no disponible');
     error.statusCode = 404;
     throw error;
@@ -25,7 +27,7 @@ exports.uploadPublic = asyncHandler(async (req, res) => {
 
   const status = initialModerationStatus({
     guest,
-    settings: invitation.content?.moderationSettings || {},
+    settings: content?.moderationSettings || {},
     kind: 'album',
     requireApproval: true
   });
@@ -125,7 +127,7 @@ exports.uploadPublicEvent = asyncHandler(async (req, res) => {
   res.status(201).json({
     asset: {
       id: asset._id,
-      url: asset.url,
+      url: privateMedia.albumView(asset.url, [asset]),
       uploaderName: asset.uploaderName,
       status: asset.status,
       createdAt: asset.createdAt
@@ -136,12 +138,13 @@ exports.uploadPublicEvent = asyncHandler(async (req, res) => {
 exports.list = asyncHandler(async (req, res) => {
   const { event } = await requireEventAccess({ eventId: req.params.eventId, user: req.user, permission: 'review_album', select: '_id plan planExpiresAt title externalContent' });
   const assets = await AlbumAsset.find({ owner: event.owner, event: event._id }).sort('-createdAt');
-  res.json({ assets, usage: await getAlbumUsage(event._id) });
+  res.json({ assets: privateMedia.albumView(assets, assets, privateMedia.PRIVATE_SECONDS), usage: await getAlbumUsage(event._id) });
 });
 
 exports.publicApproved = asyncHandler(async (req, res) => {
-  const invitation = await Invitation.findOne({ slug: req.params.slug, status: 'published' }).select('_id owner event content');
-  if (!invitation || !invitation.content?.privateAlbumEnabled) {
+  const invitation = await Invitation.findOne({ slug: req.params.slug, status: 'published' }).select('_id owner event content publishedContent');
+  const content = invitation?.publishedContent || invitation?.content;
+  if (!invitation || !content?.privateAlbumEnabled) {
     const error = new Error('Album no disponible');
     error.statusCode = 404;
     throw error;
@@ -153,7 +156,7 @@ exports.publicApproved = asyncHandler(async (req, res) => {
     .select('url uploaderName createdAt tags')
     .sort('-createdAt')
     .limit(100);
-  res.json({ assets });
+  res.json({ assets: privateMedia.albumView(assets, assets) });
 });
 
 exports.publicEventApproved = asyncHandler(async (req, res) => {
@@ -174,7 +177,7 @@ exports.publicEventApproved = asyncHandler(async (req, res) => {
     .select('url uploaderName createdAt tags')
     .sort('-createdAt')
     .limit(100);
-  res.json({ assets });
+  res.json({ assets: privateMedia.albumView(assets, assets) });
 });
 
 exports.update = asyncHandler(async (req, res) => {
@@ -223,7 +226,7 @@ exports.update = asyncHandler(async (req, res) => {
     metadata: { assetId: asset._id, status: asset.status, uploaderName: asset.uploaderName }
   });
 
-  res.json({ asset });
+  res.json({ asset: privateMedia.albumView(asset, [asset], privateMedia.PRIVATE_SECONDS) });
 });
 
 exports.remove = asyncHandler(async (req, res) => {

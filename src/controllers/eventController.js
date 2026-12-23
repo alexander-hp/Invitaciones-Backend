@@ -15,6 +15,7 @@ const emailService = require('../services/emailService');
 const env = require('../config/env');
 const { getEffectivePlanLimits, assertEffectivePlanFeature, isSubscriptionActive } = require('../config/plans');
 const { getPlannerUsage, withPlannerSlotLock } = require('../services/plannerSlots');
+const privateMedia = require('../services/privateMedia');
 
 function normalizeEmail(email) {
   return String(email || '').toLowerCase().trim();
@@ -154,7 +155,7 @@ exports.list = asyncHandler(async (req, res) => {
       ? { owner: true, permissions: EventMember.PERMISSIONS }
       : { owner: false, role: member?.role, permissions: member?.permissions || [] };
   });
-  res.json({ events });
+  res.json({ events: events.map(event => privateMedia.ownerView(event, event.owner, event.access.owner ? null : event._id)) });
 });
 
 exports.create = asyncHandler(async (req, res) => {
@@ -172,7 +173,7 @@ exports.create = asyncHandler(async (req, res) => {
   const event = wantsPlannerSlot && (rawBody.mode || 'invitation') === 'invitation' && isSubscriptionActive(req.user)
     ? await withPlannerSlotLock(req.user._id, user => create(user, true))
     : await create(req.user, false);
-  res.status(201).json({ event });
+  res.status(201).json({ event: privateMedia.ownerView(event, event.owner) });
 });
 
 exports.get = asyncHandler(async (req, res) => {
@@ -182,7 +183,7 @@ exports.get = asyncHandler(async (req, res) => {
     error.statusCode = 404;
     throw error;
   }
-  res.json({ event: result.event, access: result.access });
+  res.json({ event: privateMedia.ownerView(result.event, result.event.owner, result.access.owner ? null : result.event._id), access: result.access });
 });
 
 exports.update = asyncHandler(async (req, res) => {
@@ -200,7 +201,7 @@ exports.update = asyncHandler(async (req, res) => {
     error.statusCode = 404;
     throw error;
   }
-  res.json({ event });
+  res.json({ event: privateMedia.ownerView(event, event.owner, result.access.owner ? null : event._id) });
 });
 
 exports.publicByPortalSlug = asyncHandler(async (req, res) => {

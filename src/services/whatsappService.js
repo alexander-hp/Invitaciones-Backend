@@ -3,6 +3,7 @@ const env = require('../config/env');
 const { formatEventDay } = require('../utils/eventDate');
 const WhatsAppMessageLog = require('../models/WhatsAppMessageLog');
 const whatsappPilot = require('./whatsappPilot');
+const privateMedia = require('./privateMedia');
 const { customMessageRows, personalizeExternalUrlForGuest, resolveActivePin } = require('./guestMessageBody');
 
 const TEMPLATE_BY_TYPE = {
@@ -326,6 +327,9 @@ async function sendOpenWaMedia({ phone, media }) {
     throw error;
   }
   const chatId = await assertOpenWaRecipient(phone);
+  const ref = env.privateMediaEnabled && media.url ? privateMedia.parseReference(media.url) : null;
+  const mediaUrl = ref && privateMedia.verifyTicket(ref.key, new URL(media.url).searchParams.get('ticket'))
+    ? await privateMedia.downloadUrl(ref.key) : media.url;
   const baseUrl = env.openWaBaseUrl.replace(/\/$/, '');
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), env.whatsappOpenWaTimeoutMs);
@@ -338,7 +342,7 @@ async function sendOpenWaMedia({ phone, media }) {
     },
     body: JSON.stringify({
       chatId,
-      url: media.url,
+      url: mediaUrl,
       base64: media.base64,
       mimetype: media.mimetype,
       filename: media.filename,
@@ -381,7 +385,7 @@ async function sendViaProvider(provider, { phone, type, guest, event, invitation
 
   const payload = normalizedMedia ? { phone, media: normalizedMedia } : { phone, text };
   return {
-    payload: { chatId: `${normalizeOpenWaPhone(phone)}@c.us`, media: normalizedMedia ? { type: normalizedMedia.type, url: normalizedMedia.url, filename: normalizedMedia.filename } : undefined },
+    payload: { chatId: `${normalizeOpenWaPhone(phone)}@c.us`, media: normalizedMedia ? { type: normalizedMedia.type, url: privateMedia.canonicalize(normalizedMedia.url), filename: normalizedMedia.filename } : undefined },
     providerResponse: normalizedMedia ? await sendOpenWaMedia(payload) : await sendOpenWa(payload)
   };
 }
@@ -432,7 +436,7 @@ async function sendMessage({ owner, guest, event, invitation, type = 'invitation
     phone,
     textPreview: finalText.slice(0, 500),
     templateName,
-    payload: normalizedMedia ? { media: { type: normalizedMedia.type, url: normalizedMedia.url, filename: normalizedMedia.filename } } : undefined,
+    payload: normalizedMedia ? { media: { type: normalizedMedia.type, url: privateMedia.canonicalize(normalizedMedia.url), filename: normalizedMedia.filename } } : undefined,
     status: provider === 'disabled' ? 'skipped' : 'pending'
   });
 

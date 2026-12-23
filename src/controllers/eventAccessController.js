@@ -15,6 +15,7 @@ const { deriveSongPriority, decorateSongRequest, orderSongRequests } = require('
 const { logEventActivity } = require('../services/eventLogService');
 const { signGuestSession, verifyGuestSessionForEvent } = require('../utils/guestSession');
 const { searchYouTubeVideo } = require('./songRequestController');
+const privateMedia = require('../services/privateMedia');
 
 
 const ROLE_PERMISSIONS = {
@@ -184,11 +185,11 @@ exports.session = asyncHandler(async (req, res) => {
     permissions: ROLE_PERMISSIONS[access.role] || [],
     portalSections,
     ...(portalSecurity ? { portalSecurity: portalSecurity.publicConfig } : {}),
-    event,
+    event: privateMedia.signTree(event, { owners: [access.owner], event: access.event }),
     guests: guests.map(publicGuest),
     rsvps,
     tables,
-    albumAssets,
+    albumAssets: privateMedia.albumView(albumAssets, albumAssets, privateMedia.PRIVATE_SECONDS),
     publicDedications,
     songRequests: orderSongRequests(songRequests),
     expiresAt: access.expiresAt
@@ -259,7 +260,7 @@ exports.updateAlbum = asyncHandler(async (req, res) => {
     metadata: { assetId: asset._id, status: asset.status, uploaderName: asset.uploaderName }
   });
 
-  res.json({ asset });
+  res.json({ asset: privateMedia.albumView(asset, [asset], privateMedia.PRIVATE_SECONDS) });
 });
 
 exports.uploadAlbum = asyncHandler(async (req, res) => {
@@ -300,7 +301,7 @@ exports.uploadAlbum = asyncHandler(async (req, res) => {
     metadata: { assetId: asset._id, status: asset.status }
   });
 
-  res.status(201).json({ asset });
+  res.status(201).json({ asset: privateMedia.albumView(asset, [asset], privateMedia.PRIVATE_SECONDS) });
 });
 
 exports.updateSong = asyncHandler(async (req, res) => {
@@ -748,10 +749,10 @@ exports.guestMe = asyncHandler(async (req, res) => {
     guest: serializePortalGuest(guest),
     portalSections,
     rsvp,
-    albumUploads,
+    albumUploads: privateMedia.albumView(albumUploads, albumUploads),
     songRequests,
     dedications,
-    approvedAlbumAssets,
+    approvedAlbumAssets: privateMedia.albumView(approvedAlbumAssets, approvedAlbumAssets),
     publicDedications,
     publicSongs: orderSongRequests(publicSongs)
   });
@@ -818,7 +819,7 @@ exports.guestUploadAlbum = asyncHandler(async (req, res) => {
     metadata: { assetId: asset._id, url: asset.url, status: asset.status }
   });
 
-  res.status(201).json({ asset });
+  res.status(201).json({ asset: privateMedia.albumView(asset, [asset]) });
 });
 
 exports.guestRemoveAlbum = asyncHandler(async (req, res) => {

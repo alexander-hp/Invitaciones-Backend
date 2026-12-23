@@ -4,6 +4,8 @@ const path = require('path');
 const QRCode = require('qrcode');
 const { getEffectivePlanLimits } = require('../config/plans');
 const { formatEventDay } = require('../utils/eventDate');
+const privateMedia = require('./privateMedia');
+const env = require('../config/env');
 
 let lucideDir = null;
 try {
@@ -224,7 +226,7 @@ function generatePassDataForGuest({ guest, event, invitation, ownerPlanUser }) {
   const passDesign = invitation?.passDesign || styles.passDesign;
   const passType = invitation?.passType || styles.passType || (invitation?.useCustomPass || styles.useCustomPass ? 'custom' : 'generic');
 
-  return {
+  return privateMedia.signTree({
     passVariant,
     guestId: guest._id,
     guestName: guest.name || 'Invitado',
@@ -245,7 +247,7 @@ function generatePassDataForGuest({ guest, event, invitation, ownerPlanUser }) {
     accentColor: palette.accent || '#c9a87c',
     passType,
     passDesign
-  };
+  }, { owners: [event?.owner?._id || event?.owner || invitation?.owner] });
 }
 
 /**
@@ -850,9 +852,9 @@ async function generatePassImageBuffer(dataOrHtml) {
       targetWidth = Number(sheet.pluginSettings?.sheetWidth || sheet.width || dataOrHtml.passDesign.canvasSize?.width || 450);
       targetHeight = Number(sheet.pluginSettings?.sheetHeight || sheet.height || dataOrHtml.passDesign.canvasSize?.height || 800);
     }
-    html = generateGuestPassHtml(dataOrHtml);
+    html = generateGuestPassHtml(env.privateMediaEnabled ? await privateMedia.resolveRenderMedia(dataOrHtml) : dataOrHtml);
   } else {
-    html = dataOrHtml;
+    html = env.privateMediaEnabled ? await privateMedia.resolveRenderMedia(dataOrHtml) : dataOrHtml;
   }
 
   const browser = await getOrCreateBrowser();
@@ -910,6 +912,7 @@ async function generatePassImageBase64(dataOrHtml) {
  */
 async function generateBatchPassImages(items) {
   if (!items || !items.length) return [];
+  if (env.privateMediaEnabled) items = await Promise.all(items.map(async item => ({ ...item, data: await privateMedia.resolveRenderMedia(item.data) })));
 
   // Generate local QR codes in parallel to eliminate network latency
   await Promise.all(

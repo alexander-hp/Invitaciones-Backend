@@ -15,6 +15,7 @@ const { requireEventAccess } = require('../utils/eventAccess');
 const { logEventActivity } = require('../services/eventLogService');
 const { buildGuestPassWhatsAppMedia, verifyGuestPassToken } = require('../services/guestPassWhatsAppMedia');
 const passImageService = require('../services/passImageService');
+const privateMedia = require('../services/privateMedia');
 
 const WHATSAPP_BULK_MEDIA_LIMIT = 30;
 
@@ -484,7 +485,7 @@ exports.sendWhatsApp = asyncHandler(async (req, res) => {
   await assertWhatsAppProviderReady(req.validated.body.media || attachPass);
   const media = attachPass
     ? buildGuestPassWhatsAppMedia({ guest, event: fullEvent, invitation })
-    : req.validated.body.media;
+    : await privateMedia.whatsappAttachment(req.validated.body.media, event.owner, event._id);
   const result = await whatsappService.sendMessage({
     owner: event.owner,
     guest,
@@ -609,7 +610,7 @@ exports.sendWhatsAppBulk = asyncHandler(async (req, res) => {
   if (req.validated.body.guestIds?.length) query._id = { $in: req.validated.body.guestIds };
   const guests = await Guest.find(query).sort('name').limit(200);
   const messageBody = req.validated.body.messageBody;
-  const media = req.validated.body.media;
+  const media = await privateMedia.whatsappAttachment(req.validated.body.media, event.owner, event._id);
   const attachPass = req.validated.body.attachPass === true;
   validatePassAttachment({ attachPass, media });
   if ((messageBody || type === 'external_link') && whatsappService.activeProvider() === 'meta') {
