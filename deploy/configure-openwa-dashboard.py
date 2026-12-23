@@ -159,8 +159,9 @@ def main():
                 adapted = subprocess.check_output(['/usr/bin/caddy', 'adapt', '--config', str(ROOT), '--adapter', 'caddyfile'], env=env, stderr=log)
             verify_adapted(adapted, args.ip)
             print('CADDY_VALIDATED', flush=True)
-            if not args.apply or updated == source:
+            if not args.apply:
                 shutil.copy2(backup, site_file)
+                print('CADDY_DRY_RUN: no change to running configuration', flush=True)
                 return
             reloaded = True
             subprocess.run(['systemctl', 'reload', 'caddy'], check=True)
