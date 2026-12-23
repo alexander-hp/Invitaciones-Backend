@@ -21,7 +21,7 @@ async function main() {
   assert.equal(env.whatsappPilotDailyLimit, 1);
   assert.equal(env.whatsappPilotRecipients.length, 1);
   assert.equal(env.openWaBaseUrl, 'http://openwa:2785');
-  assert.equal(env.openWaMediaBaseUrl, 'http://velisse-whatsapp-pilot-api:4000/api');
+  assert.equal(env.openWaMediaBaseUrl, 'http://velisse-whatsapp-pilot-api.internal:4000/api');
   assert(!env.stripeSecretKey && !env.smtpHost && !env.smtpService && !env.s3Bucket && !env.whatsappFallbackProvider);
   const phone = env.whatsappPilotRecipients[0];
   const suffix = crypto.randomBytes(6).toString('hex');
@@ -51,6 +51,11 @@ async function main() {
     assert.equal(png.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
     console.log('PASS_DOWNLOAD_PNG_BYTES='+png.length);
     const result = await send(guest);
+    if (result.status !== 200) {
+      const log = await Log.findOne({guest:guest._id}).sort({createdAt:-1});
+      // Report only the phase and bounded status, never the signed URL, number or response body.
+      console.error(`PILOT_SEND_HTTP=${result.status} ATTEMPT_RESERVED=${Boolean(await Guard.findOne())} LOG_STATUS=${['pending','failed','sent','skipped'].includes(log?.status)?log.status:'none'}`);
+    }
     assert.equal(result.status,200,`Pilot send HTTP ${result.status}`);
     const body=await result.json();
     assert.equal(body.status,'sent');

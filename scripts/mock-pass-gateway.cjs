@@ -15,7 +15,7 @@ const server = http.createServer(async (req, res) => {
       assert.equal(payload.mimetype,'image/png');
       assert(!payload.base64);
       const media=new URL(payload.url);
-      assert.equal(media.origin,'http://velisse-whatsapp-pilot-api:4000');
+      assert.equal(media.origin,'http://velisse-whatsapp-pilot-api.internal:4000');
       assert(media.pathname.startsWith('/api/guests/whatsapp-pass/'));
       const response=await fetch(media,{signal:AbortSignal.timeout(40000)});
       assert.equal(response.status,200);
