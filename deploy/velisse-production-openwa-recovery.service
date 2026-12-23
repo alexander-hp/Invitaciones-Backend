@@ -1,0 +1,10 @@
+[Unit]
+Description=Velisse production WhatsApp session recovery check
+After=docker.service network-online.target
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/velisse/run-production-openwa-recovery.sh
+UMask=0077
+TimeoutStartSec=180
