@@ -8,6 +8,7 @@ process.env.NODE_ENV = 'production';
 process.env.JWT_SECRET = 'media-test-' + crypto.randomBytes(32).toString('hex');
 process.env.PRIVATE_MEDIA_ENABLED = 'true';
 process.env.API_PUBLIC_BASE_URL = 'https://velisse.example.org/api';
+process.env.PRIVATE_MEDIA_API_BASE_URL = 'https://media-gateway.example.org/api';
 process.env.MEDIA_PUBLIC_BASE_URL = 'https://beta.example.org/media';
 process.env.MEDIA_LEGACY_BASE_URLS = 'https://previous.example.org/media,https://previous.example.org/api/assets/file';
 process.env.AWS_REGION = 'us-east-1';
@@ -63,6 +64,8 @@ async function main() {
     const approved = key('album',alice.id,event.id,'approved.png');
     const attachment = key('whatsapp-media',alice.id,event.id,'private.pdf');
     const ref = media.reference;
+    assert(ref(published).startsWith('https://media-gateway.example.org/api/assets/file/'));
+    assert.equal(env.apiPublicBaseUrl, 'https://velisse.example.org/api');
     const content = { coverImageUrl: ref(published), gallery: [ref(cross),ref(otherScope),ref(attachment)], privateAlbumEnabled:true,
       privateAlbum:[ref(unused)], visualDesign:{ active:true,assets:[{url:ref(unused)}],sections:[] }, accessScreen:{eventPin:'4321'} };
     const invitation = await Invitation.create({ owner:alice._id,event:event._id,slug:'media-qa',status:'published',accessMode:'open',content:{coverImageUrl:ref(draft), privateAlbumEnabled:true},publishedContent:content });

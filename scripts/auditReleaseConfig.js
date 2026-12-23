@@ -39,6 +39,7 @@ function checkRelease(config, options) {
       try { return new URL(value).origin === 'https://velisse.kyndrasoft.com'; } catch { return false; }
     }) && config.apiPublicBaseUrl?.replace(/\/$/, '') === 'https://velisse.kyndrasoft.com/api');
     check('production media isolation', config.privateMediaEnabled === true && config.s3Bucket === 'kyndrasoft-velisse-prod-media' &&
+      (!config.privateMediaApiBaseUrl || config.privateMediaApiBaseUrl.replace(/\/$/, '') === 'https://velisse.kyndrasoft.com/api') &&
       !config.mediaPublicBaseUrl && (config.mediaLegacyBaseUrls || []).every(value => publicHttps(value) && !/staging|d3rcpqu85e5dwp/i.test(value)));
     check('explicit email consent', config.emailConsentRequired === true);
     check('production SES sender and TLS', config.smtpHost === 'email-smtp.us-east-1.amazonaws.com' &&

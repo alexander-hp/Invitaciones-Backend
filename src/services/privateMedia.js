@@ -21,7 +21,7 @@ function parseKey(key) {
 }
 
 function canonicalBase() {
-  const url = new URL(env.apiPublicBaseUrl);
+  const url = new URL(env.privateMediaApiBaseUrl || env.apiPublicBaseUrl);
   if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash || !/\/api\/?$/.test(url.pathname)) {
     throw new Error('Private media requires a canonical HTTPS API URL');
   }

@@ -46,6 +46,7 @@ for (const incompatible of [
   { s3Bucket: 'kyndrasoft-velisse-staging-media' },
   { apiPublicBaseUrl: 'https://d3rcpqu85e5dwp.cloudfront.net/api' },
   { privateMediaEnabled: false }, { mediaPublicBaseUrl: 'https://media-velisse.kyndrasoft.com' },
+  { privateMediaApiBaseUrl: 'https://d3rcpqu85e5dwp.cloudfront.net/api' },
   { mediaLegacyBaseUrls: ['https://d3rcpqu85e5dwp.cloudfront.net/media'] },
   { emailConsentRequired: false }, { smtpHost: 'velisse-staging-mailpit' }, { smtpRequireTls: false }
 ]) assert(!checkRelease({ ...liveConfig, ...incompatible }, liveOptions).ready);
