@@ -10,6 +10,12 @@ spec.loader.exec_module(module)
 
 
 class DashboardTests(unittest.TestCase):
+    def test_handshake_gate(self):
+        self.assertTrue(module.recent_peer('public-key\t1000\n', 1000))
+        self.assertTrue(module.recent_peer('public-key\t1000\n', 1179))
+        for invalid in ('', 'public-key\t0', 'public-key\t820', 'public-key\t1001', 'key\t1000\nother\t1000', 'malformed'):
+            self.assertFalse(module.recent_peer(invalid, 1000))
+
     def test_preserves_other_hosts(self):
         unrelated = 'api.example.test {\n  respond "unchanged" 503\n}\n'
         old = unrelated + module.site(module.STAGING, '{$VELISSE_OPENWA_OPERATOR_IP}', 2785)

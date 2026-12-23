@@ -10,6 +10,7 @@ import shlex
 import shutil
 import subprocess
 import tempfile
+import time
 
 STAGING = 'openwa-velisse.kyndrasoft.com'
 PRODUCTION = 'openwa-prod-velisse.kyndrasoft.com'
@@ -108,17 +109,35 @@ def imported_files(root, seen=None):
                 yield from imported_files(child, seen)
 
 
+def recent_peer(handshakes, now):
+    rows = handshakes.splitlines()
+    if len(rows) != 1:
+        return False
+    fields = rows[0].split()
+    return len(fields) == 2 and fields[1].isdigit() and int(fields[1]) > 0 and 0 <= now - int(fields[1]) < 180
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('ip', type=ipaddress.IPv4Address)
     parser.add_argument('--site-file', type=Path,
                         help='Verified active Caddyfile containing the staging site')
     parser.add_argument('--apply', action='store_true')
+    parser.add_argument('--wireguard-peer', action='store_true',
+                        help='Allow only the configured Velisse tunnel peer after testing')
     args = parser.parse_args()
-    if not args.ip.is_global:
-        parser.error('Expected a public operator IPv4')
+    if args.wireguard_peer:
+        if str(args.ip) != '10.203.194.2':
+            parser.error('Expected the exact Velisse WireGuard peer IPv4')
+    elif not args.ip.is_global:
+        parser.error('Expected a public operator IPv4, or the explicitly selected tunnel peer')
     if os.geteuid() != 0:
         parser.error('Run as root')
+    if args.wireguard_peer:
+        # Require a recent authenticated handshake before removing the old gate.
+        handshakes = subprocess.check_output(['wg', 'show', 'wg-velisse', 'latest-handshakes'], text=True)
+        if not recent_peer(handshakes, int(time.time())):
+            parser.error('Expected one recently authenticated tunnel peer')
     os.umask(0o077)
     if args.site_file:
         site_file = args.site_file.resolve(strict=True)
