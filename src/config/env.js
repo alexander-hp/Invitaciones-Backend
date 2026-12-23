@@ -83,6 +83,8 @@ module.exports = {
   smtpUser: process.env.SMTP_USER || process.env.emailAddress || '',
   smtpPass: process.env.SMTP_PASS || process.env.emailPssw || '',
   whatsappProvider: process.env.WHATSAPP_PROVIDER || 'disabled',
+  whatsappPilotRecipients: String(process.env.WHATSAPP_PILOT_RECIPIENTS || '').split(',').map(value => value.trim()).filter(Boolean),
+  whatsappPilotDailyLimit: Number(process.env.WHATSAPP_PILOT_DAILY_LIMIT || 5),
   whatsappFallbackProvider: process.env.WHATSAPP_FALLBACK_PROVIDER || '',
   whatsappOpenWaTimeoutMs: Number(process.env.WHATSAPP_OPENWA_TIMEOUT_MS || 12000),
   whatsappPhoneNumberId: process.env.WHATSAPP_PHONE_NUMBER_ID || '',

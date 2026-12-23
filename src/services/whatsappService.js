@@ -2,6 +2,7 @@ const crypto = require('crypto');
 const env = require('../config/env');
 const { formatEventDay } = require('../utils/eventDate');
 const WhatsAppMessageLog = require('../models/WhatsAppMessageLog');
+const whatsappPilot = require('./whatsappPilot');
 const { customMessageRows, personalizeExternalUrlForGuest, resolveActivePin } = require('./guestMessageBody');
 
 const TEMPLATE_BY_TYPE = {
@@ -267,7 +268,7 @@ async function sendOpenWa({ phone, text }) {
   }).finally(() => clearTimeout(timeout));
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
-    if (isOpenWaAckBug(response, data)) {
+    if (env.nodeEnv !== 'production' && isOpenWaAckBug(response, data)) {
       return {
         ackUnconfirmed: true,
         message: 'OpenWA envio el mensaje, pero fallo al devolver el acuse/messageId.',
@@ -355,6 +356,8 @@ async function sendOpenWaMedia({ phone, media }) {
 }
 
 function shouldFallbackFromOpenWa(error, normalizedMedia, messageBody, type) {
+  // Never send through a second provider after an ambiguous production pilot attempt.
+  if (env.nodeEnv === 'production') return false;
   if (activeProvider() !== 'openwa' || fallbackProvider() !== 'meta' || !isFallbackEnabled()) return false;
   if (normalizedMedia || messageBody || type === 'external_link') return false;
   if (error.name === 'AbortError') return true;
@@ -446,6 +449,7 @@ async function sendMessage({ owner, guest, event, invitation, type = 'invitation
   }
 
   try {
+    await whatsappPilot.reserve({ phone, normalizePhone });
     let finalProvider = provider;
     let sendResult;
     try {
@@ -463,8 +467,8 @@ async function sendMessage({ owner, guest, event, invitation, type = 'invitation
       || providerResponse?.data?.id
       || providerResponse?.id
       || providerResponse?.messageId;
-    if (normalizedMedia && finalProvider === 'openwa' && !messageId) {
-      const error = new Error('OpenWA no devolvio un identificador para el mensaje con imagen; verifica el chat antes de reintentar.');
+    if (finalProvider === 'openwa' && !messageId) {
+      const error = new Error('OpenWA no devolvio un identificador para el mensaje; verifica el chat antes de reintentar.');
       error.statusCode = 502;
       error.providerResponse = providerResponse;
       throw error;

@@ -57,6 +57,13 @@ function checkRelease(config, options) {
     config.emailFrom && !config.emailFrom.includes('tudominio.com'));
   const providers = [config.whatsappProvider, config.whatsappFallbackProvider].filter(Boolean);
   check('WhatsApp provider selection', providers.every(p => ['disabled', 'openwa', 'meta'].includes(p)));
+  if (providers.some(p => p !== 'disabled')) {
+    const recipients = config.whatsappPilotRecipients;
+    check('WhatsApp bounded pilot', Array.isArray(recipients) && recipients.length > 0 && recipients.length <= 10 &&
+      recipients.every(value => typeof value === 'string' && /^[1-9][0-9]{7,14}$/.test(value)) &&
+      Number.isInteger(config.whatsappPilotDailyLimit) && config.whatsappPilotDailyLimit > 0 && config.whatsappPilotDailyLimit <= 20 &&
+      !config.whatsappFallbackProvider);
+  }
   if (providers.includes('openwa')) {
     check('OpenWA credentials and callback token', config.openWaBaseUrl && config.openWaApiKey &&
       config.openWaSessionId && config.openWaWebhookSecret?.length >= 32);
