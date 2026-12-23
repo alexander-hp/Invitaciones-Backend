@@ -11,7 +11,12 @@ services:
       PORT: '4000'
       TRUST_PROXY: ${VELISSE_NETWORK_GATEWAY:-172.30.24.1}
       OPENWA_BASE_URL: http://openwa:2785
-      OPENWA_MEDIA_BASE_URL: http://api:4000/api
+      OPENWA_MEDIA_BASE_URL: http://velisse-api.internal:4000/api
+    networks:
+      default:
+        # The gateway's IsUrl() validator requires a dotted hostname.
+        aliases:
+          - velisse-api.internal
     ports:
       - '127.0.0.1:${VELISSE_API_PORT:-4000}:4000'
     mem_limit: 1400m
