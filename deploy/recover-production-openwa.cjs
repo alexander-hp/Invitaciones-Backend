@@ -34,4 +34,5 @@ async function main() {
 }
 
 module.exports = {recover};
-if (require.main === module) main().catch(() => { console.error('OPENWA_RECOVERY_CHECK_FAILED'); process.exitCode = 1; });
+// The deployed runner streams this script to `node -`, which has no require.main.
+if (require.main === module || process.argv[1] === '-') main().catch(() => { console.error('OPENWA_RECOVERY_CHECK_FAILED'); process.exitCode = 1; });

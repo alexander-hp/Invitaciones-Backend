@@ -26,4 +26,6 @@ elif [[ "$generation" != "$previous" ]]; then
   mv "$state/generation.next" "$state/generation"
   args=(--start-new-generation)
 fi
-docker exec -i "$container" node - "${args[@]}" < "$root/recover-production-openwa.cjs"
+output=$(docker exec -i "$container" node - "${args[@]}" < "$root/recover-production-openwa.cjs")
+printf '%s\n' "$output"
+grep -qx 'SESSION_STATUS=ready' <<< "$output"
