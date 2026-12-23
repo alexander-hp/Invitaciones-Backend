@@ -17,8 +17,9 @@ assert.equal(candidate.Origins.Quantity,3);
 assert.equal(candidate.Origins.Items.find(o=>o.Id==='frontend').OriginPath,options.releasePrefix);
 assert(!candidate.Origins.Items.some(o=>o.Id==='media'));
 assert(!candidate.CacheBehaviors.Items.some(b=>b.PathPattern==='/media/*'));
-for(const path of ['/privacidad','/privacidad/*','/eliminacion-de-datos','/eliminacion-de-datos/*','/legal.css','/robots.txt']) assert.equal(candidate.CacheBehaviors.Items.find(b=>b.PathPattern===path).TargetOriginId,'legal');
-for(const path of ['/api','/api/*','/webhook']){
+assert.equal(candidate.CacheBehaviors.Quantity,4);
+for(const path of ['/','/privacidad*','/eliminacion-de-datos*']) assert.equal(candidate.CacheBehaviors.Items.find(b=>b.PathPattern===path).TargetOriginId,'legal');
+for(const path of ['/api*']){
  const b=candidate.CacheBehaviors.Items.find(b=>b.PathPattern===path);
  assert.equal(b.TargetOriginId,'api');assert.equal(b.CachePolicyId,'4135ea2d-6df8-44a3-9df3-4b5a84be39ad');assert.equal(b.FunctionAssociations.Items[0].FunctionARN,options.gateFunction);
 }

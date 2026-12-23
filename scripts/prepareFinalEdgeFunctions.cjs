@@ -16,6 +16,10 @@ function validPath(uri) {
 var spa = (function () { ${spaSource}\nreturn handler; }());
 function handler(event) {
   var request = event.request;
+  if (request.method === 'GET' || request.method === 'HEAD') {
+    if (request.uri === '/legal.css') return request;
+    if (request.uri === '/robots.txt') return { statusCode: 200, headers: { 'content-type': {value: 'text/plain; charset=utf-8'}, 'cache-control': {value: 'no-store'} }, body: 'User-agent: *\\nDisallow: /\\n' };
+  }
   if (!approved(event) || (request.method !== 'GET' && request.method !== 'HEAD')) return denied();
   // Exactly one bundled legacy demo has a non-ASCII filename.
   if (request.uri === '/assets/demos/demo_cumplea%C3%B1os.html' || request.uri === '/assets/demos/demo_cumplea\\u00f1os.html') return request;

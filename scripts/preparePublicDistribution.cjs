@@ -36,9 +36,12 @@ function buildCandidate(legal, beta, { staticFunction, gateFunction, releasePref
   result.DefaultCacheBehavior=gated(beta.DefaultCacheBehavior,staticFunction);
   result.DefaultCacheBehavior.TargetOriginId=front.Id;
   result.DefaultCacheBehavior.CachePolicyId=DISABLED_CACHE;
-  const legalPaths=['/privacidad','/privacidad/*','/eliminacion-de-datos','/eliminacion-de-datos/*','/legal.css','/robots.txt','/velisse-meta-1024.png','/velisse-meta-1024-transparente.png'];
+  // Keep the legal homepage available to OAuth review and visitors during restricted acceptance.
+  // Free CloudFront plan permits five behaviors including the default. Copy legal.css into the static release prefix.
+  const legalPaths=['/','/privacidad*','/eliminacion-de-datos*'];
   const legalBehaviors=legalPaths.map(PathPattern=>({...clone(legal.DefaultCacheBehavior),PathPattern}));
-  const apiPaths=['/api','/api/*','/webhook'];
+  // The API edge function validates the actual /api path. Stripe webhooks remain disabled during acceptance.
+  const apiPaths=['/api*'];
   result.CacheBehaviors=collection([...legalBehaviors,...apiPaths.map(PathPattern=>({...gated(sourceApi,gateFunction),PathPattern}))]);
   // Never copy the beta's raw /media/* S3 origin or behavior to the customer domain.
   assert(!result.Origins.Items.some(o=>o.Id==='media'));

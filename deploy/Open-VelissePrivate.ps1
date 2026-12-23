@@ -1,8 +1,9 @@
 [CmdletBinding()]
-param([ValidateSet('Production','Staging','OpenWAProduction','OpenWAStaging')][string]$Environment = 'Production')
+param([ValidateSet('Production','Beta','Staging','OpenWAProduction','OpenWAStaging')][string]$Environment = 'Production')
 $ErrorActionPreference = 'Stop'
 $urls = @{
-    Production = 'https://d3qkhrbm36g9qm.cloudfront.net/'
+    Production = 'https://velisse.kyndrasoft.com/new/login'
+    Beta = 'https://d3qkhrbm36g9qm.cloudfront.net/'
     Staging = 'https://d3rcpqu85e5dwp.cloudfront.net/'
     OpenWAProduction = 'https://openwa-prod-velisse.kyndrasoft.com/'
     OpenWAStaging = 'https://openwa-velisse.kyndrasoft.com/'
