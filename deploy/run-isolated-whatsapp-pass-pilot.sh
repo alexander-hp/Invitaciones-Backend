@@ -79,11 +79,15 @@ const fs=require('node:fs'),assert=require('node:assert/strict'),crypto=require(
 (async()=>{const key=fs.readFileSync('/app/data/.api-key','utf8').trim();const base='http://127.0.0.1:2785/api';const headers={'X-API-Key':key,'Content-Type':'application/json'};const req=async(p,body)=>{const r=await fetch(base+p,{method:body?'POST':'GET',headers,...(body?{body:JSON.stringify(body)}:{})});assert(r.ok);return r.json()};const s=await req('/sessions');assert(s.length===1&&s[0].name==='velisse-production'&&s[0].status==='ready');const phone=process.argv[3];const normalize=v=>String(v).replace(/^521(?=\d{10}$)/,'52');assert(normalize(s[0].phone)!==normalize(phone));const k=await req('/auth/api-keys',{name:process.argv[2],role:'operator',allowedSessions:[s[0].id],expiresAt:new Date(Date.now()+1800000).toISOString()});assert(k.role==='operator'&&/^owa_k1_[a-f0-9]{64}$/.test(k.apiKey));const env={NODE_ENV:'production',PORT:'4000',MONGODB_URI:'mongodb://velisse-whatsapp-pilot-mongo:27017/velisse_whatsapp_pilot',JWT_SECRET:crypto.randomBytes(40).toString('hex'),CLIENT_URL:'https://d3qkhrbm36g9qm.cloudfront.net',PUBLIC_BASE_URL:'https://d3qkhrbm36g9qm.cloudfront.net',WHATSAPP_PROVIDER:'openwa',WHATSAPP_PILOT_RECIPIENTS:phone,WHATSAPP_PILOT_DAILY_LIMIT:'1',WHATSAPP_OPENWA_TIMEOUT_MS:'60000',OPENWA_BASE_URL:'http://openwa:2785',OPENWA_MEDIA_BASE_URL:'http://velisse-whatsapp-pilot-api.internal:4000/api',OPENWA_API_KEY:k.apiKey,OPENWA_SESSION_ID:s[0].id,OPENWA_WEBHOOK_SECRET:crypto.randomBytes(32).toString('hex')};for(const [k,v] of Object.entries(env))console.log(k+'='+v)})().catch(()=>{console.error('PILOT_CREDENTIAL_SETUP_FAILED');process.exitCode=1});
 JS
 chmod 600 "$work/api.env"
-docker create --name "$api" --network "$network" --env-file "$work/api.env" --memory 768m --entrypoint node "$image" scripts/productionPassPilot.cjs >/dev/null; created_api=true
+# Hold the pilot before any HTTP send until the running container has registered its network alias.
+docker create --name "$api" --network "$network" --env-file "$work/api.env" --memory 768m --entrypoint sh "$image" -ec 'for i in $(seq 1 30); do if test -f /tmp/pilot-dns-ready; then exec node scripts/productionPassPilot.cjs; fi; sleep 1; done; exit 1' >/dev/null; created_api=true
 docker network connect --alias velisse-whatsapp-pilot-api.internal "$prodnet" "$api"
-docker exec "$gateway" node -e 'require("node:dns").lookup("velisse-whatsapp-pilot-api.internal",(e,ip)=>{if(e||!ip){process.exitCode=1;return}console.log("PASS_INTERNAL_MEDIA_DNS")})'
+docker start "$api" >/dev/null
+docker exec "$gateway" node -e 'require("node:dns").lookup("velisse-whatsapp-pilot-api.internal",(e,ip)=>{if(e||!ip){console.error("PILOT_DNS_FAILED");process.exitCode=1;return}console.log("PASS_INTERNAL_MEDIA_DNS")})'
 # No published port. The only live dependency is the existing scoped OpenWA session.
-docker start -a "$api"
+docker exec "$api" touch /tmp/pilot-dns-ready
+docker logs -f "$api"
+docker wait "$api" >/dev/null
 test "$(docker inspect "$api" --format '{{.State.ExitCode}}')" = 0
 for p in 4000 4001; do curl -fsS --max-time 8 -o /dev/null "http://127.0.0.1:$p/ready"; done
 echo PASS_ISOLATED_PRODUCTION_PILOT
