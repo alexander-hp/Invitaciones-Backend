@@ -1,6 +1,6 @@
 # Velisse: acceso y operacion de los entornos
 
-Estado verificado el 22 de diciembre de 2026. La beta de produccion todavia tiene acceso limitado por IP. No es el lanzamiento publico.
+Estado verificado el 23 de diciembre de 2026. La beta de produccion todavia tiene acceso limitado por IP. No es el lanzamiento publico.
 
 | Entorno | Enlace | Estado |
 | --- | --- | --- |
@@ -8,9 +8,11 @@ Estado verificado el 22 de diciembre de 2026. La beta de produccion todavia tien
 | Staging | https://d3rcpqu85e5dwp.cloudfront.net | Backend 24d1b3a, pruebas aisladas |
 | Dominio publico | https://velisse.kyndrasoft.com | Sitio de presentacion y paginas legales |
 | OpenWA staging | https://openwa-velisse.kyndrasoft.com/ | Panel protegido por IP, sesion QA |
-| OpenWA produccion | https://openwa-prod-velisse.kyndrasoft.com/ | Contenedor saludable y clave creada; falta configurar HTTPS |
+| OpenWA produccion | https://openwa-prod-velisse.kyndrasoft.com/ | HTTPS operativo; acceso limitado por IP; clave creada |
 
 ## Vincular el numero de WhatsApp
+
+Si el panel muestra `Forbidden` por HTTPS, primero verifica la IP publica del operador. El 23 de diciembre las cuatro entradas privadas respondieron 403 tras cambiar nuevamente la IP. No significa que el contenedor o la clave hayan fallado. No volver a generar la clave ni reiniciar OpenWA por ese motivo.
 
 El panel usa una API key de operador, no una contrasena convencional. La clave se limita a la sesion correspondiente. No se debe usar la clave maestra ni guardarla en Git o en mensajes.
 
@@ -39,7 +41,7 @@ Consulta [arquitectura-velisse.svg](arquitectura-velisse.svg). Los dos entornos 
 ## Pendientes de lanzamiento
 
 - Google: cliente separado creado y habilitado en beta; selector de cuenta y rechazo de token invalido verificados. Falta completar inicio de sesion real y publicar OAuth. Facebook y Apple quedan fuera del lanzamiento.
-- WhatsApp: provisionar/verificar panel HTTPS, vincular numero, probar envio y control de errores.
+- WhatsApp: HTTPS ya responde; restaurar acceso desde IP autorizada, vincular numero, probar envio y control de errores.
 - Stripe Live: finalizar activacion legal y fiscal del titular; validar catalogo, webhook, compra y reembolso.
 - SES: aprobado. Mantener consentimiento, bajas, rebotes y quejas, presupuestos de envio; solicitar autorizacion antes de ampliar el piloto real.
 - QA: retirar fixtures sinteticos comprobados, cerrar pruebas concurrentes finales y verificar recuperacion de multimedia/configuracion.

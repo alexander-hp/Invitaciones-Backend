@@ -45,7 +45,7 @@
   <rect x="62" y="477" width="532" height="51" rx="5" class="box"/>
   <text x="78" y="497" class="name">OpenWA staging · puerto 2785</text><text x="78" y="515" class="detail">Panel privado · QA sin telefono · envio desactivado</text>
   <rect x="686" y="477" width="532" height="51" rx="5" class="pending"/>
-  <text x="702" y="497" class="name">OpenWA produccion · puerto 2786</text><text x="702" y="515" class="detail">Contenedor healthy · clave propia · HTTPS y vinculo pendientes</text>
+  <text x="702" y="497" class="name">OpenWA produccion · puerto 2786</text><text x="702" y="515" class="detail">HTTPS operativo · clave propia · acceso por IP y vinculo pendientes</text>
   <text x="32" y="583" class="lane stage">Datos e integraciones de prueba</text>
   <text x="658" y="583" class="lane prod">Datos e integraciones de produccion</text>
   <path d="M164 546 V604" class="line"/><path d="M472 546 V604" class="line"/><path d="M790 546 V604" class="line"/><path d="M1098 546 V604" class="line"/>
