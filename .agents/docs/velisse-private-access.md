@@ -4,7 +4,7 @@
 
 Keep the existing IP gates until a private, authenticated alternative is tested. A WireGuard tunnel on the existing Lightsail instance is the preferred low-cost operational option: a single device key, no additional VM and no third-party identity service. AWS transfer and CPU still apply. Installation of the client, server software, and UDP 51820 public listener require the operator's explicit approval. Do not change the Lightsail SSH restriction.
 
-The owner authorized the client, server and UDP 51820 setup. The existing IP gate was restored on all six functions and both Caddy dashboard sites on 2026-12-23. Both apps and dashboards returned 200, production anonymous OpenWA API returned 401. The official Windows client is now installed and the private client key exists only in a restricted local profile. The server tunnel remains pending; direct SSH on port 22 is closed. Do not remove the existing allowlist yet.
+The owner authorized the client, server and UDP 51820 setup. The existing IP gate was restored on all six functions and both Caddy dashboard sites on 2026-12-23. Both apps and dashboards returned 200, production anonymous OpenWA API returned 401. The official Windows client is installed and the complete split-tunnel client profile exists only in a restricted local directory. Lightsail setup returned `WIREGUARD_READY` and the AWS console confirmed UDP 51820; direct SSH on port 22 remains closed. Windows service installation showed an error and no tunnel route/service was observed. Do not remove the existing allowlist yet. Import and activate `velisse-operator.conf` in the elevated official client; then continue the acceptance below.
 
 ## Controlled deployment and acceptance
 

@@ -83,7 +83,7 @@ http_access deny all
 cache deny all
 cache_mem 16 MB
 access_log none
-cache_log stdio:/dev/stderr
+cache_log /var/log/velisse-operator-proxy/cache.log
 cache_store_log none
 pid_filename none
 EOF
@@ -98,6 +98,7 @@ PartOf=wg-quick@$iface.service
 Type=simple
 User=proxy
 Group=proxy
+LogsDirectory=velisse-operator-proxy
 ExecStart=/usr/sbin/squid -N -f $proxy/squid.conf
 Restart=on-failure
 NoNewPrivileges=true
