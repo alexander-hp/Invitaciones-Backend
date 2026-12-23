@@ -8,12 +8,13 @@ const directMedia={Id:'media',DomainName:'kyndrasoft-velisse-prod-media.s3.us-ea
 const legal={Aliases:{Items:['velisse.kyndrasoft.com']},Origins:{Quantity:1,Items:[legalOrigin]},DefaultCacheBehavior:{TargetOriginId:'legal',FunctionAssociations:{Items:[{FunctionARN:cf+'legal',EventType:'viewer-request'}]}},ViewerCertificate:{ACMCertificateArn:'fixture-certificate'},CacheBehaviors:{Quantity:0}};
 const beta={Origins:{Items:[front,api,directMedia]},DefaultCacheBehavior:{TargetOriginId:'frontend'},CacheBehaviors:{Items:[{PathPattern:'/api/*',TargetOriginId:'api',CachePolicyId:'4135ea2d-6df8-44a3-9df3-4b5a84be39ad',OriginRequestPolicyId:'b689b0a8-53d0-40ab-baf2-68738e2966ac'},{PathPattern:'/media/*',TargetOriginId:'media'}]}};
 const input=JSON.stringify({legal,beta});
-const options={staticFunction:cf+'velisse-final-private-spa',gateFunction:cf+'velisse-final-private-api'};
+const options={staticFunction:cf+'velisse-final-private-spa',gateFunction:cf+'velisse-final-private-api',releasePrefix:'/public-app/123abcd'};
 const candidate=buildCandidate(legal,beta,options);
 assert.equal(JSON.stringify({legal,beta}),input);
 assert.deepEqual(candidate.ViewerCertificate,legal.ViewerCertificate);
 assert.deepEqual(candidate.Aliases,legal.Aliases);
 assert.equal(candidate.Origins.Quantity,3);
+assert.equal(candidate.Origins.Items.find(o=>o.Id==='frontend').OriginPath,options.releasePrefix);
 assert(!candidate.Origins.Items.some(o=>o.Id==='media'));
 assert(!candidate.CacheBehaviors.Items.some(b=>b.PathPattern==='/media/*'));
 for(const path of ['/privacidad','/privacidad/*','/eliminacion-de-datos','/eliminacion-de-datos/*','/legal.css','/robots.txt']) assert.equal(candidate.CacheBehaviors.Items.find(b=>b.PathPattern===path).TargetOriginId,'legal');
@@ -25,4 +26,5 @@ assert.equal(candidate.DefaultCacheBehavior.FunctionAssociations.Items[0].Functi
 assert.equal(candidate.DefaultCacheBehavior.TargetOriginId,'frontend');
 assert.throws(()=>buildCandidate({...legal,Aliases:{Items:['wrong.example.org']}},beta,options));
 assert.throws(()=>buildCandidate(legal,beta,{...options,gateFunction:cf+'beta-api'}));
+for (const releasePrefix of ['', '/', '/deployment-inbox', '/public-app/../deployment-inbox']) assert.throws(()=>buildCandidate(legal,beta,{...options,releasePrefix}));
 console.log('PASS final-domain candidate: legal certificate, legal origin, gated SPA/API, no media origin, no input modification');
