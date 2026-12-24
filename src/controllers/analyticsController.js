@@ -1,5 +1,6 @@
 const mongoose = require('mongoose');
 const AnalyticsEvent = require('../models/AnalyticsEvent');
+const { EVENT: LANDING_CLICK, landingClick, landingReport } = require('../services/landingHeatmap');
 const SystemSetting = require('../models/SystemSetting');
 const asyncHandler = require('../utils/asyncHandler');
 
@@ -109,6 +110,12 @@ const ingestBatch = asyncHandler(async (req, res) => {
   for (const raw of rawEvents) {
     if (!raw || typeof raw !== 'object') continue;
     const evName = cleanStr(raw.event, 64).replace(/^\$/, '');
+    if (evName === LANDING_CLICK) {
+      if (authUser?.role === 'admin' && !cfg.trackAdminUsers) continue;
+      const click = landingClick(raw, authUser, expiresAt);
+      if (click) docs.push(click);
+      continue;
+    }
     if (!ALLOWED_EVENTS.has(evName)) continue;
 
     const effectiveRole = authUser?.role || cleanStr(raw.userRole, 32, 'guest');
@@ -421,8 +428,12 @@ const getAdminDashboard = asyncHandler(async (req, res) => {
   }
 
   const config = await getTrackerConfig();
+  // Heat cells have no visitor identity; never include them in session KPIs or the live stream.
+  const landingQuery = { ...matchQuery };
+  matchQuery.event = { $ne: LANDING_CLICK };
 
   const [
+    landingResults,
     totalStoredAllTime,
     oldestEventDoc,
     overviewAgg,
@@ -440,6 +451,7 @@ const getAdminDashboard = asyncHandler(async (req, res) => {
     funnelDistinctByFeatureAgg,
     recentEventsDocs
   ] = await Promise.all([
+    landingReport(AnalyticsEvent, landingQuery),
     AnalyticsEvent.countDocuments({}),
     AnalyticsEvent.findOne({}, { occurredAt: 1 }).sort({ occurredAt: 1 }).lean(),
 
@@ -1164,6 +1176,7 @@ const getAdminDashboard = asyncHandler(async (req, res) => {
   res.json({
     generatedAt: new Date().toISOString(),
     sourceMode: 'backend_db',
+    landingHeatmap: landingResults[0] || { cells: [], visits: [], depth: [] },
     range,
     storageStats: {
       totalStoredEvents: totalStoredAllTime,

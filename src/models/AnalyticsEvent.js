@@ -166,6 +166,8 @@ const analyticsEventSchema = new mongoose.Schema(
       default: '',
       maxlength: 180
     },
+    heatCol: { type: Number, min: 0, max: 23 },
+    heatRow: { type: Number, min: 0, max: 31 },
     isDiagnostic: {
       type: Boolean,
       default: false
