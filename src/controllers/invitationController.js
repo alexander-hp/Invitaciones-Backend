@@ -474,7 +474,7 @@ exports.create = asyncHandler(async (req, res) => {
 
 exports.update = asyncHandler(async (req, res) => {
   const currentInvitation = await Invitation.findOne({ _id: req.params.id, owner: req.user._id })
-    .select('_id event slug status content publishedContent');
+    .select('_id event slug status content publishedContent updatedAt');
   if (!currentInvitation) {
     const error = new Error('Invitacion no encontrada');
     error.statusCode = 404;
@@ -496,7 +496,7 @@ exports.update = asyncHandler(async (req, res) => {
   if (currentInvitation.status === 'published' && req.validated.body.content) {
     if (!currentInvitation.publishedContent) {
       updatePayload.publishedContent = plainInvitationContent(currentInvitation.content);
-    } else if (req.validated.body.content.accessScreen) {
+    } else if (req.validated.body.content.accessScreen && req.accessScreenChanged !== false) {
       const nextPublished = plainInvitationContent(currentInvitation.publishedContent);
       const nextAccess = plainInvitationContent(req.validated.body.content.accessScreen);
       nextPublished.accessScreen = nextAccess;
@@ -512,7 +512,14 @@ exports.update = asyncHandler(async (req, res) => {
       updatePayload.publishedContent = nextPublished;
     }
   }
-  const invitation = await Invitation.findOneAndUpdate({ _id: req.params.id, owner: req.user._id }, updatePayload, { new: true });
+  const filter = { _id: req.params.id, owner: req.user._id };
+  if (req.saveRevision) filter.updatedAt = req.saveRevision;
+  const invitation = await Invitation.findOneAndUpdate(filter, updatePayload, { new: true });
+  if (!invitation && req.saveRevision) {
+    const error = new Error('Otra sesión guardó cambios. Revisa la versión más reciente antes de continuar.');
+    error.statusCode = 409;
+    throw error;
+  }
   if (!invitation) {
     const error = new Error('Invitacion no encontrada');
     error.statusCode = 404;

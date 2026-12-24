@@ -95,6 +95,10 @@ app.use(express.urlencoded({ extended: true }));
 
 // Never persist temporary read tickets copied back from editor/API responses.
 app.use((req, _res, next) => {
+  // A media URL may span multiple parts. Normalize only after reassembly.
+  const draft = /^\/api\/invitations\/[a-f0-9]{24}\/draft(\/parts|\/complete)?\/?$/i.exec(req.path);
+  if (draft && req.rawBody?.length > 8192) return _res.status(413).json({ message: 'Cambio demasiado grande.' });
+  if (draft?.[1]?.toLowerCase() === '/parts' && req.method === 'PUT') return next();
   if (req.body && env.privateMediaEnabled && /^(POST|PATCH|PUT)$/.test(req.method) && /^\/api\/(?:invitations|events|visual-design-templates|templates|assets|guests)(?:\/|$)/.test(req.path)) {
     req.body = require('./services/privateMedia').canonicalize(req.body);
   }
