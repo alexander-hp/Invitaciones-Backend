@@ -119,7 +119,9 @@ const ingestBatch = asyncHandler(async (req, res) => {
     if (!ALLOWED_EVENTS.has(evName)) continue;
 
     const effectiveRole = authUser?.role || cleanStr(raw.userRole, 32, 'guest');
-    const isDiagnostic = Boolean(raw.isDiagnostic);
+    const isDiagnostic = Boolean(raw.isDiagnostic) || raw.featureKey === 'diagnostic_probe' ||
+      /^\/(?:new\/)?(?:i|e)\/velisse-qa-/i.test(String(raw.rawPath || '')) ||
+      /^\/api\/(?:invitations\/public|rsvps\/public)\/velisse-qa-/i.test(String(raw.endpoint || ''));
 
     if (effectiveRole === 'admin' && !cfg.trackAdminUsers && !isDiagnostic) {
       continue;
@@ -364,7 +366,7 @@ function buildRoadmapInsights({ kpis, funnels, sections, uxIncidents, qaIssues, 
       title: `Mayor cierre definitivo en "${topExit.label}"`,
       pageLabel: topExit.label,
       pageSection: 'Salida de aplicación / pestaña',
-      evidence: `${topExit.exits} cierres definitivos en ${topExit.label} (${topExit.exitRatePct}% tasa de fuga tras ~${topExit.avgDwellSec}s).`,
+      evidence: `${topExit.exits} salidas registradas en ${topExit.label} (${topExit.exitRatePct}% tasa de fuga ${topExit.avgDwellSec == null ? '' : `tras ~${topExit.avgDwellSec}s`}).`,
       suggestedAction: 'Añadir llamado a la acción claro o autoguardado para recuperar el progreso del usuario.',
       affectedRoute: topExit.route
     });
@@ -397,7 +399,7 @@ function buildRoadmapInsights({ kpis, funnels, sections, uxIncidents, qaIssues, 
       pageLabel: 'Capa API Backend',
       pageSection: 'Latencia global HTTP',
       evidence: 'Latencias elevadas aumentan clics repetidos y abandono en redes móviles.',
-      suggestedAction: 'Revisar índices y tamaño de payload en los endpoints con mayor p95.',
+      suggestedAction: 'Revisar índices y tamaño de payload en los endpoints con mayor latencia máxima.',
       affectedRoute: '/api'
     });
   }
@@ -409,7 +411,7 @@ const getAdminDashboard = asyncHandler(async (req, res) => {
   const range = cleanStr(req.query.range, 10, '7d');
   const deviceFilter = cleanStr(req.query.device, 32, 'ALL');
   const roleFilter = cleanStr(req.query.role, 32, 'ALL');
-  const includeDiagnostics = req.query.includeDiagnostics !== 'false';
+  const includeDiagnostics = req.query.includeDiagnostics === 'true';
 
   const hours = parseRangeHours(range);
   const sinceDate = new Date(Date.now() - hours * 3600 * 1000);
@@ -424,12 +426,18 @@ const getAdminDashboard = asyncHandler(async (req, res) => {
     matchQuery.userRole = roleFilter;
   }
   if (!includeDiagnostics) {
+    // Filter identifiable QA paths at read time; do not relabel or delete historical events.
     matchQuery.isDiagnostic = { $ne: true };
+    matchQuery.$nor = [
+      { rawPath: /^\/(?:new\/)?(?:i|e)\/velisse-qa-/i },
+      { endpoint: /^\/api\/(?:invitations\/public|rsvps\/public)\/velisse-qa-/i }
+    ];
   }
 
   const config = await getTrackerConfig();
   // Heat cells have no visitor identity; never include them in session KPIs or the live stream.
   const landingQuery = { ...matchQuery };
+  if (!roleFilter || roleFilter === 'ALL') landingQuery.userRole = 'guest';
   matchQuery.event = { $ne: LANDING_CLICK };
 
   const [
@@ -668,15 +676,9 @@ const getAdminDashboard = asyncHandler(async (req, res) => {
           _id: '$deviceType',
           sessionsSet: { $addToSet: '$sessionId' },
           pageviews: { $sum: { $cond: [{ $eq: ['$event', 'pageview'] }, 1, 0] } },
-          avgLoadMs: {
-            $avg: {
-              $cond: [
-                { $in: ['$event', ['qa_api_ok', 'qa_slow_api', 'pageview']] },
-                { $ifNull: ['$durationMs', '$routeLoadMs'] },
-                null
-              ]
-            }
-          },
+          avgLoadMs: { $avg: { $cond: [
+            { $and: [{ $eq: ['$event', 'pageview'] }, { $gt: ['$routeLoadMs', 0] }] }, '$routeLoadMs', null
+          ] } },
           frictions: {
             $sum: {
               $cond: [{ $in: ['$event', ['ux_rage_click', 'ux_dead_click', 'ux_form_abandoned']] }, 1, 0]
@@ -719,6 +721,7 @@ const getAdminDashboard = asyncHandler(async (req, res) => {
         $group: {
           _id: {
             event: '$event',
+            status: { $cond: [{ $eq: ['$event', 'qa_api_error'] }, '$statusCode', null] },
             key: {
               $cond: [
                 { $in: ['$event', ['qa_api_error', 'qa_slow_api']] },
@@ -782,9 +785,6 @@ const getAdminDashboard = asyncHandler(async (req, res) => {
                 '$$REMOVE'
               ]
             }
-          },
-          avgDwell: {
-            $avg: { $cond: [{ $eq: ['$event', 'pageleave'] }, '$dwellSeconds', null] }
           }
         }
       }
@@ -812,14 +812,14 @@ const getAdminDashboard = asyncHandler(async (req, res) => {
   const activeUsers = (ov.distinctUsers || []).length;
   const totalSessions = (ov.distinctSessions || []).length;
   const totalPageviews = ov.totalPageviews || 0;
-  const avgDwellSeconds = ov.dwellCount ? Math.round(ov.dwellSum / ov.dwellCount) : 0;
+  const avgDwellSeconds = ov.dwellCount ? Math.round(ov.dwellSum / ov.dwellCount) : null;
   const rageClicksCount = ov.rageClicks || 0;
   const deadClicksCount = ov.deadClicks || 0;
   const abandonedFormsCount = ov.formAbandons || 0;
   const qaErrorsCount = (ov.runtimeErrors || 0) + (ov.apiErrors || 0);
   const apiTotalCalls = ov.apiTotalCalls || 0;
-  const avgApiLatencyMs = apiTotalCalls ? Math.round(ov.apiDurationSum / apiTotalCalls) : 0;
-  const apiErrorRate = apiTotalCalls ? Number((((ov.apiErrors || 0) / apiTotalCalls) * 100).toFixed(1)) : 0;
+  const avgApiLatencyMs = apiTotalCalls ? Math.round(ov.apiDurationSum / apiTotalCalls) : null;
+  const apiErrorRate = apiTotalCalls ? Number((((ov.apiErrors || 0) / apiTotalCalls) * 100).toFixed(1)) : null;
 
   // Mapear secciones
   const sections = sectionsAgg
@@ -838,9 +838,9 @@ const getAdminDashboard = asyncHandler(async (req, res) => {
         moduleGroup: s.moduleGroup || 'Gestión Evento',
         views: s.views || 0,
         uniqueUsers: (s.usersSet || []).length,
-        avgDwellSec: Math.round(s.dwellAvg || 0),
-        avgScrollPct: Math.round(s.scrollAvg || 0),
-        avgLoadMs: Math.round(s.loadMsAvg || 0),
+        avgDwellSec: s.dwellAvg == null ? null : Math.round(s.dwellAvg),
+        avgScrollPct: s.scrollAvg == null ? null : Math.round(s.scrollAvg),
+        avgLoadMs: s.loadMsAvg == null ? null : Math.round(s.loadMsAvg),
         exits: s.unloads || 0,
         exitRatePct,
         frictionEvents: s.frictions || 0,
@@ -864,11 +864,9 @@ const getAdminDashboard = asyncHandler(async (req, res) => {
   // Calcular embudos reales basados en conjuntos de distinctId
   const routeUserMap = new Map();
   const routeDeepScrollMap = new Map();
-  const routeDwellMap = new Map();
   for (const r of funnelDistinctByRouteAgg) {
     routeUserMap.set(r._id, new Set(r.usersSet || []));
     routeDeepScrollMap.set(r._id, new Set(r.deepScrollUsers || []));
-    routeDwellMap.set(r._id, Math.round(r.avgDwell || 25));
   }
 
   const featureUserMap = new Map();
@@ -892,9 +890,9 @@ const getAdminDashboard = asyncHandler(async (req, res) => {
       if (idx === 0) {
         runningSet = candidateSet;
       } else {
-        // Intersección progresiva o conteo monótono si el usuario entró directo a un paso posterior
+        // A later step cannot recreate a cohort that is already empty.
         const intersected = new Set([...candidateSet].filter((u) => runningSet.has(u)));
-        runningSet = runningSet.size > 0 ? intersected : candidateSet;
+        runningSet = intersected;
       }
       return {
         ...def,
@@ -920,7 +918,8 @@ const getAdminDashboard = asyncHandler(async (req, res) => {
         conversionFromPrev,
         dropOffRate,
         dropOffUsers,
-        avgTimeSec: st.avgTimeSec || 20
+        // A route average is not time in a funnel step. No step timer is collected.
+        avgTimeSec: null
       };
     });
 
@@ -939,13 +938,10 @@ const getAdminDashboard = asyncHandler(async (req, res) => {
   const creatorEntrySet = unionSize(
     routeUserMap.get('/'),
     routeUserMap.get('/new/login'),
-    routeUserMap.get('/new/register'),
-    routeUserMap.get('/new/dashboard')
+    routeUserMap.get('/new/register')
   );
   const creatorAuthSet = unionSize(
-    routeUserMap.get('/new/dashboard'),
-    routeUserMap.get('/new/events'),
-    routeUserMap.get('/new/events/:id')
+    routeUserMap.get('/new/dashboard')
   );
   const creatorEventSet = unionSize(
     routeUserMap.get('/new/events'),
@@ -960,11 +956,11 @@ const getAdminDashboard = asyncHandler(async (req, res) => {
   );
 
   const guestOpenSet = unionSize(routeUserMap.get('/new/i/:slug'), routeUserMap.get('/new/e/:portalSlug'));
-  const guestReadSet = unionSize(routeDeepScrollMap.get('/new/i/:slug'), featureUserMap.get('rsvp_submit'));
+  const guestReadSet = unionSize(routeDeepScrollMap.get('/new/i/:slug'), routeDeepScrollMap.get('/new/e/:portalSlug'));
   const guestRsvpSet = unionSize(featureUserMap.get('rsvp_submit'));
 
   const opsDetailSet = unionSize(routeUserMap.get('/new/events/:id'));
-  const opsDispatchSet = unionSize(featureUserMap.get('whatsapp_dispatch'), featureUserMap.get('excel_import'), routeUserMap.get('/new/events/:id/seating'));
+  const opsDispatchSet = unionSize(featureUserMap.get('whatsapp_dispatch'), featureUserMap.get('excel_import'));
   const opsSeatingSet = unionSize(routeUserMap.get('/new/events/:id/seating'), featureUserMap.get('seating_chart'));
   const opsCheckinSet = unionSize(routeUserMap.get('/new/check-in/:token'), routeUserMap.get('/new/external-access/:token'));
 
@@ -972,22 +968,22 @@ const getAdminDashboard = asyncHandler(async (req, res) => {
     buildSequentialFunnel(
       'creator_journey',
       'Embudo Organizador: Captación a Diseño de Invitación',
-      'Usuarios reales que entran a la plataforma, acceden a su panel, abren un evento y llegan al editor',
+      'Identificadores con actividad en todos los pasos previos dentro del periodo, sin comprobar el orden.',
       [
-        { key: 'entry', label: 'Entrada / Acceso a Plataforma', routeHint: '/ · /new/login · /new/register', usersSet: creatorEntrySet, avgTimeSec: routeDwellMap.get('/') || 28 },
-        { key: 'panel', label: 'Ingresa al Panel Organizador', routeHint: '/new/dashboard', usersSet: creatorAuthSet, avgTimeSec: routeDwellMap.get('/new/dashboard') || 42 },
-        { key: 'event', label: 'Gestiona o Crea Evento', routeHint: '/new/events/:id', usersSet: creatorEventSet, avgTimeSec: routeDwellMap.get('/new/events/:id') || 65 },
-        { key: 'editor', label: 'Personaliza Invitación en Editor', routeHint: '/new/invitations/:id/visual-editor', usersSet: creatorEditorSet, avgTimeSec: routeDwellMap.get('/new/invitations/:id/visual-editor') || 150 }
+        { key: 'entry', label: 'Entrada / Acceso a Plataforma', routeHint: '/ · /new/login · /new/register', usersSet: creatorEntrySet },
+        { key: 'panel', label: 'Ingresa al Panel Organizador', routeHint: '/new/dashboard', usersSet: creatorAuthSet },
+        { key: 'event', label: 'Gestiona o Crea Evento', routeHint: '/new/events/:id', usersSet: creatorEventSet },
+        { key: 'editor', label: 'Personaliza Invitación en Editor', routeHint: '/new/invitations/:id/visual-editor', usersSet: creatorEditorSet }
       ]
     ),
     buildSequentialFunnel(
       'guest_rsvp',
       'Embudo Invitado: Apertura de Enlace a Confirmación RSVP',
-      'Invitados que abren su invitación pública, leen los detalles (>50% scroll) y envían su confirmación',
+      'Invitados que abren su invitación pública, leen los detalles (≥50% de desplazamiento) y envían su confirmación',
       [
-        { key: 'open_inv', label: 'Abre Invitación Pública', routeHint: '/new/i/:slug', usersSet: guestOpenSet, avgTimeSec: 15 },
-        { key: 'scroll_inv', label: 'Explora Ubicación e Itinerario (>50% scroll)', routeHint: '/new/i/:slug', usersSet: guestReadSet, avgTimeSec: routeDwellMap.get('/new/i/:slug') || 45 },
-        { key: 'rsvp_done', label: 'Envía Confirmación RSVP', routeHint: 'Formulario RSVP', usersSet: guestRsvpSet, avgTimeSec: 30 }
+        { key: 'open_inv', label: 'Abre Invitación Pública', routeHint: '/new/i/:slug', usersSet: guestOpenSet },
+        { key: 'scroll_inv', label: 'Alcanza al menos la mitad de la invitación', routeHint: '/new/i/:slug', usersSet: guestReadSet },
+        { key: 'rsvp_done', label: 'Envía Confirmación RSVP', routeHint: 'Formulario RSVP', usersSet: guestRsvpSet }
       ]
     ),
     buildSequentialFunnel(
@@ -995,10 +991,10 @@ const getAdminDashboard = asyncHandler(async (req, res) => {
       'Embudo Operativo: Evento a Mesas y Check-in QR',
       'Progresión en el uso de herramientas operativas para el día de la celebración',
       [
-        { key: 'ev_detail', label: 'Configura Detalle del Evento', routeHint: '/new/events/:id', usersSet: opsDetailSet, avgTimeSec: 80 },
-        { key: 'dispatch', label: 'Importa Lista / Envía WhatsApp', routeHint: 'Invitados & Comunicación', usersSet: opsDispatchSet, avgTimeSec: 70 },
-        { key: 'seating', label: 'Diseña Croquis de Mesas', routeHint: '/new/events/:id/seating', usersSet: opsSeatingSet, avgTimeSec: routeDwellMap.get('/new/events/:id/seating') || 130 },
-        { key: 'checkin', label: 'Opera Check-in QR / Acceso Staff', routeHint: '/new/check-in/:token', usersSet: opsCheckinSet, avgTimeSec: 45 }
+        { key: 'ev_detail', label: 'Configura Detalle del Evento', routeHint: '/new/events/:id', usersSet: opsDetailSet },
+        { key: 'dispatch', label: 'Importa Lista / Envía WhatsApp', routeHint: 'Invitados & Comunicación', usersSet: opsDispatchSet },
+        { key: 'seating', label: 'Diseña Croquis de Mesas', routeHint: '/new/events/:id/seating', usersSet: opsSeatingSet },
+        { key: 'checkin', label: 'Opera Check-in QR / Acceso Staff', routeHint: '/new/check-in/:token', usersSet: opsCheckinSet }
       ]
     )
   ];
@@ -1062,7 +1058,7 @@ const getAdminDashboard = asyncHandler(async (req, res) => {
       submitted: fa.submitted || 0,
       abandonRatePct,
       lastTouchedField: fa.lastField || 'Campo del formulario',
-      avgTimeBeforeExitSec: Math.round(fa.avgTimeSec || 20)
+      avgTimeBeforeExitSec: fa.avgTimeSec == null ? null : Math.round(fa.avgTimeSec)
     };
   });
 
@@ -1078,7 +1074,7 @@ const getAdminDashboard = asyncHandler(async (req, res) => {
       device: d._id || 'Web Desktop',
       sessions: sess,
       sharePct: Math.round((sess / totalDevSessions) * 100),
-      avgLoadMs: Math.round(d.avgLoadMs || 0),
+      avgLoadMs: d.avgLoadMs == null ? null : Math.round(d.avgLoadMs),
       frictionRatePct: Number(Math.min(100, ((d.frictions || 0) / views) * 100).toFixed(1)),
       errorRatePct: Number(Math.min(100, ((d.errors || 0) / views) * 100).toFixed(1)),
       conversionPct: Math.min(100, Math.round(((d.conversions || 0) / Math.max(sess, 1)) * 100))
@@ -1135,7 +1131,7 @@ const getAdminDashboard = asyncHandler(async (req, res) => {
     endpoint: a._id.endpoint || '/api',
     calls: a.calls,
     avgLatencyMs: Math.round(a.avgLatencyMs || 0),
-    p95LatencyMs: Math.round(a.maxLatencyMs || a.avgLatencyMs || 0),
+    maxLatencyMs: a.maxLatencyMs == null ? null : Math.round(a.maxLatencyMs),
     failures: a.failures || 0,
     errorRatePct: a.calls > 0 ? Number((((a.failures || 0) / a.calls) * 100).toFixed(1)) : 0
   }));
@@ -1154,7 +1150,7 @@ const getAdminDashboard = asyncHandler(async (req, res) => {
     totalSessions,
     totalPageviews,
     avgDwellSeconds,
-    globalConversionRate: funnels[0]?.totalCompletionRate || 0,
+    globalConversionRate: creatorEntrySet.size ? funnels[0].totalCompletionRate : null,
     uxFrictionCount: rageClicksCount + deadClicksCount + abandonedFormsCount,
     rageClicksCount,
     deadClicksCount,
@@ -1176,6 +1172,8 @@ const getAdminDashboard = asyncHandler(async (req, res) => {
   res.json({
     generatedAt: new Date().toISOString(),
     sourceMode: 'backend_db',
+    includeDiagnostics,
+    apiTotalCalls,
     landingHeatmap: landingResults[0] || { cells: [], visits: [], depth: [] },
     range,
     storageStats: {
