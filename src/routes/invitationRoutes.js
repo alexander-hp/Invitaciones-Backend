@@ -491,6 +491,7 @@ router.post('/:id/visual-revisions', validate(z.object({ body: z.object({
 }).strict() })), visualDesignRevisionController.create);
 router.post('/:id/visual-revisions/:revisionId/restore', visualDesignRevisionController.restore);
 router.delete('/:id/visual-revisions/:revisionId', visualDesignRevisionController.remove);
+require('../services/textDrafts').routes(router, require('../models/Invitation'));
 require('../services/invitationSave').routes(router, {
   Invitation: require('../models/Invitation'), update: controller.update, schema: invitationUpdateBody
 });

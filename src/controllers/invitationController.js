@@ -81,6 +81,8 @@ function publicInvitation(invitation, { allowWhiteLabel = false, useDraft = fals
     ? invitation.publishedContent
     : invitation.content;
   const content = plainInvitationContent(sourceContent);
+  if (useDraft) require('../services/textDrafts').withTexts(content, invitation.textDrafts);
+  else if (!invitation.publishedContent) delete content.textLayer;
   if (useDraft && content.visualDesignDraft?.sections?.length && (!content.template || content.template === 'visual-builder')) {
     content.visualDesign = content.visualDesignDraft;
     content.template = 'visual-builder';
@@ -392,7 +394,7 @@ exports.list = asyncHandler(async (req, res) => {
 
 exports.previewBySlug = asyncHandler(async (req, res) => {
   const rawSlug = String(req.params.slug || '').toLowerCase().trim();
-  const invitation = await Invitation.findOne({ slug: rawSlug })
+  const invitation = await Invitation.findOne({ slug: rawSlug }).select('+textDrafts')
     .populate('event template')
     .populate('owner', 'plan subscriptionPlan subscriptionStatus subscriptionCurrentPeriodEnd');
 
@@ -529,7 +531,7 @@ exports.update = asyncHandler(async (req, res) => {
 });
 
 exports.publish = asyncHandler(async (req, res) => {
-  const invitation = await Invitation.findOne({ _id: req.params.id, owner: req.user._id });
+  const invitation = await Invitation.findOne({ _id: req.params.id, owner: req.user._id }).select('+textDrafts');
   if (!invitation) {
     const error = new Error('Invitacion no encontrada');
     error.statusCode = 404;
@@ -562,6 +564,7 @@ exports.publish = asyncHandler(async (req, res) => {
     invitation.markModified('content');
   }
   const publishedContent = plainInvitationContent(invitation.content);
+  require('../services/textDrafts').withTexts(publishedContent, invitation.textDrafts);
   if (invitation.content?.accessScreen) {
     const cleanAccess = plainInvitationContent(invitation.content.accessScreen);
     publishedContent.accessScreen = cleanAccess;
@@ -583,7 +586,15 @@ exports.publish = asyncHandler(async (req, res) => {
   invitation.markModified('publishedContent');
   invitation.status = 'published';
   invitation.publishedAt = new Date();
-  await invitation.save();
+  // Do not publish a snapshot superseded while plan and event checks were running.
+  invitation.$where = { updatedAt: invitation.updatedAt };
+  try {
+    await invitation.save();
+  } catch (err) {
+    if (err.name !== 'DocumentNotFoundError') throw err;
+    throw Object.assign(new Error('La invitación cambió. Revisa el borrador antes de publicar.'), {statusCode:409});
+  }
+  invitation.textDrafts = undefined;
   if (invitation.sourceVisualTemplate) {
     try {
       await recordPublishedTemplateUsage({ invitation, event });

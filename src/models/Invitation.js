@@ -318,6 +318,8 @@ const invitationSchema = new mongoose.Schema({
     customCss: String,
     customPageApproved: { type: Boolean, default: false }
   },
+  // Never accept text history from the general content/RSVP update.
+  textDrafts: { type: [mongoose.Schema.Types.Mixed], select: false, default: undefined },
   publishedContent: { type: mongoose.Schema.Types.Mixed },
   premiumLocked: { type: Boolean, default: false },
   publishedAt: Date
