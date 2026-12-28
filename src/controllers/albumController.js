@@ -101,7 +101,15 @@ exports.uploadPublic = asyncHandler(async (req, res) => {
     metadata: { assetId: asset._id, url: asset.url, status: asset.status }
   });
 
-  res.status(201).json({ asset: { id: asset._id, status: asset.status } });
+  res.status(201).json({
+    asset: {
+      id: asset._id,
+      url: asset.url,
+      uploaderName: asset.uploaderName,
+      status: asset.status,
+      createdAt: asset.createdAt
+    }
+  });
 });
 
 exports.removeOwnPendingInvitationAsset = asyncHandler(async (req, res) => {
@@ -131,7 +139,7 @@ exports.uploadPublicEvent = asyncHandler(async (req, res) => {
     mode: { $in: ['external_dashboard', 'standalone_album'] },
     externalPortalEnabled: { $ne: false },
     'externalPortalSettings.albumEnabled': { $ne: false }
-  }).select('_id owner plan planExpiresAt addons externalPortalSettings');
+  }).select('_id owner plan planExpiresAt plannerCovered addons externalPortalSettings externalContent');
   if (!event) {
     const error = new Error('Album no disponible');
     error.statusCode = 404;
@@ -212,9 +220,9 @@ exports.publicApproved = asyncHandler(async (req, res) => {
     throw error;
   }
   const owner = await User.findById(invitation.owner).select('plan subscriptionPlan subscriptionStatus subscriptionCurrentPeriodEnd');
-  const event = await Event.findById(invitation.event).select('_id plan planExpiresAt');
+  const event = await Event.findById(invitation.event).select('_id plan planExpiresAt plannerCovered addons');
   assertEffectivePlanFeature(owner, event, 'collective_album', 'El álbum colectivo está disponible desde el plan Essential');
-  const assets = await AlbumAsset.find({ invitation: invitation._id, status: 'approved' })
+  const assets = await AlbumAsset.find({ event: invitation.event, status: 'approved' })
     .select('url uploaderName createdAt tags')
     .sort('-createdAt')
     .limit(100);
@@ -224,10 +232,10 @@ exports.publicApproved = asyncHandler(async (req, res) => {
 exports.publicEventApproved = asyncHandler(async (req, res) => {
   const event = await Event.findOne({
     externalPortalSlug: req.params.portalSlug,
-    mode: 'external_dashboard',
+    mode: { $in: ['external_dashboard', 'standalone_album'] },
     externalPortalEnabled: { $ne: false },
     'externalPortalSettings.albumEnabled': { $ne: false }
-  }).select('_id owner plan planExpiresAt');
+  }).select('_id owner plan planExpiresAt plannerCovered addons');
   if (!event) {
     const error = new Error('Album no disponible');
     error.statusCode = 404;

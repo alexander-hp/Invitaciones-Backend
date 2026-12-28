@@ -322,6 +322,7 @@ exports.uploadAlbum = asyncHandler(async (req, res) => {
     uploaderEmail: req.validated.body.uploaderEmail,
     key: upload.key,
     url: upload.url,
+    size: req.file?.size,
     status,
     reviewedAt: status === 'approved' ? new Date() : undefined
   });
@@ -843,6 +844,7 @@ exports.guestUploadAlbum = asyncHandler(async (req, res) => {
     uploaderEmail: uploaderEmail || undefined,
     key: upload.key,
     url: upload.url,
+    size: req.file?.size,
     status,
     reviewedAt: status === 'approved' ? new Date() : undefined
   });
