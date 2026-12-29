@@ -25,6 +25,8 @@ function errorHandler(error, _req, res, _next) {
   }
   res.status(statusCode).json({
     message,
+    code: error.code || undefined,
+    expiresAt: error.expiresAt || undefined,
     details: error.details || undefined,
     accessGate: error.accessGate || (error.details && error.details.accessGate) || undefined
   });

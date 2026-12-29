@@ -13,6 +13,7 @@ const { signGuestSession, verifyGuestSession } = require('../utils/guestSession'
 const { initialModerationStatus } = require('../utils/moderation');
 const { deriveSongPriority } = require('../utils/songQueue');
 const { logEventActivity } = require('../services/eventLogService');
+const { evaluateAccessLinkState, buildAccessLinkError } = require('../utils/accessLinkValidity');
 
 function normalizeEmail(email) {
   return email ? String(email).toLowerCase().trim() : '';
@@ -215,14 +216,23 @@ function publicEvent(event) {
 }
 
 async function getPublicEvent(portalSlug) {
-  const event = await Event.findOne({
-    externalPortalSlug: portalSlug,
-    mode: 'external_dashboard',
-    externalPortalEnabled: { $ne: false }
-  });
+  const event = await Event.findOne({ externalPortalSlug: portalSlug });
   if (!event) {
-    const error = new Error('Portal externo no disponible');
+    const error = new Error('Portal externo no encontrado');
     error.statusCode = 404;
+    error.code = 'PORTAL_NOT_FOUND';
+    throw error;
+  }
+  if (!['external_dashboard', 'standalone_album'].includes(event.mode)) {
+    const error = new Error('Este evento no tiene un portal externo publicado');
+    error.statusCode = 403;
+    error.code = 'PORTAL_MODE_UNAVAILABLE';
+    throw error;
+  }
+  if (event.externalPortalEnabled === false) {
+    const error = new Error('El portal externo está desactivado por el organizador');
+    error.statusCode = 403;
+    error.code = 'PORTAL_DISABLED';
     throw error;
   }
   return event;
@@ -239,19 +249,17 @@ async function verifyIntegrationAccess(req, event) {
   if (!token) {
     const error = new Error('Token de integracion requerido');
     error.statusCode = 401;
+    error.code = 'INTEGRATION_TOKEN_REQUIRED';
     throw error;
   }
   const access = await EventAccessToken.findOne({
     token,
     event: event._id,
-    role: 'integration_api',
-    revokedAt: { $exists: false },
-    expiresAt: { $gt: new Date() }
+    role: 'integration_api'
   });
-  if (!access) {
-    const error = new Error('Token de integracion invalido o expirado');
-    error.statusCode = 403;
-    throw error;
+  const evaluation = evaluateAccessLinkState(access);
+  if (!evaluation.ok) {
+    throw buildAccessLinkError(evaluation);
   }
   access.lastUsedAt = new Date();
   await access.save();

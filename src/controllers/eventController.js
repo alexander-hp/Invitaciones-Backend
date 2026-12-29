@@ -12,6 +12,7 @@ const { requireEventAccess } = require('../utils/eventAccess');
 const emailService = require('../services/emailService');
 const env = require('../config/env');
 const { getPlanDefinition, getEffectivePlanLimits, assertEffectivePlanFeature, isSubscriptionActive, normalizePlan } = require('../config/plans');
+const { computeAccessLinkExpiresAt } = require('../utils/accessLinkValidity');
 
 function normalizeEmail(email) {
   return String(email || '').toLowerCase().trim();
@@ -366,7 +367,7 @@ exports.listAccessLinks = asyncHandler(async (req, res) => {
 });
 
 exports.createAccessLink = asyncHandler(async (req, res) => {
-  const event = await Event.findOne({ _id: req.params.eventId, owner: req.user._id }).select('_id plan planExpiresAt');
+  const event = await Event.findOne({ _id: req.params.eventId, owner: req.user._id }).select('_id date plan planExpiresAt plannerCovered addons');
   if (!event) {
     const error = new Error('Evento no encontrado');
     error.statusCode = 404;
@@ -413,7 +414,13 @@ exports.createAccessLink = asyncHandler(async (req, res) => {
     error.feature = 'external_access';
     throw error;
   }
-  const days = Number(req.validated.body.days || 7);
+  const expiresAt = computeAccessLinkExpiresAt({
+    days: req.validated.body.days,
+    explicitExpiresAt: req.validated.body.expiresAt,
+    eventDate: event.date,
+    planExpiresAt: event.planExpiresAt,
+    role: req.validated.body.role
+  });
   const access = await EventAccessToken.create({
     owner: req.user._id,
     event: event._id,
@@ -421,7 +428,7 @@ exports.createAccessLink = asyncHandler(async (req, res) => {
     role: req.validated.body.role,
     label: req.validated.body.label,
     ...(req.validated.body.sections ? { sections: req.validated.body.sections } : {}),
-    expiresAt: new Date(Date.now() + days * 24 * 60 * 60 * 1000)
+    expiresAt
   });
   res.status(201).json({
     link: serializeAccessLink(access)
