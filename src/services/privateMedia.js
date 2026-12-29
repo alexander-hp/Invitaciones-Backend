@@ -7,9 +7,11 @@ const s3 = new S3Client({ region: env.awsRegion });
 // Only the isolated local launcher can issue HTTP media references on loopback.
 const localMedia = env.nodeEnv === 'development' && process.env.VELISSE_LOCAL_MEDIA === '1'
   && process.env.AWS_ENDPOINT_URL_S3 === 'http://127.0.0.1:14566' && env.s3Bucket === 'velisse-dev-media';
+// Both isolated launchers share the local database and bucket, not signing keys.
+const localOrigins = localMedia ? ['http://127.0.0.1:4000', 'http://127.0.0.1:4008'] : [];
 const mediaUrls = /https?:\/\/[^\s"'<>`(),;]+/gi;
 function allowedBase(url) {
-  return url.protocol === 'https:' || (localMedia && url.origin === 'http://127.0.0.1:4000');
+  return url.protocol === 'https:' || localOrigins.includes(url.origin);
 }
 const AUDIENCE = 'velisse-media-read';
 const DESIGN_FOLDERS = new Set(['assets', 'covers', 'gallery', 'music']);
@@ -29,7 +31,8 @@ function parseKey(key) {
 
 function canonicalBase() {
   const url = new URL(env.privateMediaApiBaseUrl || env.apiPublicBaseUrl);
-  if (!allowedBase(url) || url.username || url.password || url.search || url.hash || !/\/api\/?$/.test(url.pathname)) {
+  if (!allowedBase(url) || (url.protocol === 'http:' && url.port !== String(env.port)) ||
+      url.username || url.password || url.search || url.hash || !/\/api\/?$/.test(url.pathname)) {
     throw new Error('Private media requires a canonical HTTPS API URL');
   }
   return url.href.replace(/\/$/, '') + '/assets/file';
@@ -37,6 +40,10 @@ function canonicalBase() {
 
 function bases() {
   const configured = [canonicalBase(), env.mediaPublicBaseUrl, ...env.mediaLegacyBaseUrls];
+  for (const origin of localOrigins) {
+    const base = origin + '/api/assets/file';
+    if (base !== configured[0]) configured.push(base);
+  }
   if (env.s3Bucket) configured.push(`https://${env.s3Bucket}.s3.${env.awsRegion}.amazonaws.com`, `https://${env.s3Bucket}.s3.amazonaws.com`);
   return configured.filter(Boolean).map(value => {
     const url = new URL(value);
