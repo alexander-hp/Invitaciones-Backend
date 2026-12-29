@@ -122,11 +122,18 @@ async function main() {
     const textState = await textSave.json();
     assert.equal(textState.shared.headline,'Nora y Alex');
     const formSave = await call('/api/invitations/'+unsent.id+'/draft',{method:'PATCH',token:auth(alice),body:{
-      revision:textState.revision,fields:{},content:{headline:'Ada y Luis'},rsvpSettings:{},clear:[]
+      revision:textState.revision,fields:{},content:{headline:'Ada y Luis'},rsvpSettings:{},clear:['content.musicUrl','rsvpSettings.deadline']
     }});
     const savedForm = (await formSave.json()).invitation;
     assert.equal(savedForm.textDrafts,undefined);
     assert.deepEqual(savedForm.editedSections,['content']);
+    const redundant = {revision:savedForm.updatedAt,fields:{},content:{},rsvpSettings:{},clear:['content.musicUrl','rsvpSettings.deadline']};
+    const retry = await call('/api/invitations/'+unsent.id+'/draft',{method:'PATCH',token:auth(alice),body:redundant});
+    const unchanged = (await retry.json()).invitation;
+    assert.equal(unchanged.updatedAt,savedForm.updatedAt);
+    assert.deepEqual(unchanged.editedSections,['content']);
+    assert.equal(unchanged.textDrafts,undefined);
+    await call('/api/invitations/'+unsent.id+'/draft',{method:'PATCH',token:auth(alice),status:409,body:{...redundant,revision:textState.revision}});
     const afterForm = (await (await call(byId,{token:auth(alice)})).json()).invitation;
     assert.equal(afterForm.content.headline,'Ada y Luis');
     assert.deepEqual(afterForm.content.textLayer.entries,[[keyTitle,'Ada y Luis']]);

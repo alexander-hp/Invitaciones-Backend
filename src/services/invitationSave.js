@@ -65,18 +65,23 @@ function mergeChanges(current, input, schema) {
       }
       merged[key] = incoming[key];
     }
+    let changed = Object.keys(delta[section]).length > 0;
     for (const key of removed) {
       const field = key.slice(section.length + 1);
-      if (!/^[a-zA-Z][a-zA-Z0-9_]*$/.test(field) || Object.hasOwn(delta[section], field)) fail(400, 'Campo inválido.');
-      if (!Object.hasOwn(merged, field)) fail(400, 'El campo no existe.');
-      delete merged[field];
+      if (!/^[a-zA-Z][a-zA-Z0-9_]*$/.test(field) || ['constructor','prototype'].includes(field) || Object.hasOwn(delta[section], field)) fail(400, 'Campo inválido.');
+      // Validate optional keys even when a browser default never existed in Mongo.
+      parse(schema, { [section]: { [field]: undefined } });
+      if (Object.hasOwn(merged, field)) {
+        delete merged[field];
+        changed = true;
+      }
       cleared.delete(key);
     }
-    body[section] = merged;
+    if (changed) body[section] = merged;
   }
   if (cleared.size) fail(400, 'Solo se pueden quitar campos del contenido o confirmación.');
   const validated = Object.keys(delta.fields).length ? parse(schema, delta.fields) : {};
-  if (!Object.keys(body).length) fail(400, 'No hay cambios para guardar.');
+  if (!Object.keys(body).length && !delta.clear.length) fail(400, 'No hay cambios para guardar.');
   return { ...body, ...validated };
 }
 
@@ -110,8 +115,18 @@ function routes(router, { Invitation, update, schema, protectPart = Part }) {
   const apply = async (req, res, next, input) => {
     const current = await Invitation.findOne(ownerFilter(req)).select('updatedAt content rsvpSettings').lean();
     req.validated = { body: mergeChanges(current, input, schema) };
+    if (!Object.keys(req.validated.body).length) {
+      // Acknowledge redundant removals without creating a revision or editing published content.
+      const invitation = await Invitation.findOne(ownerFilter(req));
+      checkVersion(invitation, input.revision);
+      const media = require('./privateMedia');
+      return res.json({ invitation: await media.invitationView(invitation, invitation, media.PRIVATE_SECONDS) });
+    }
     req.saveRevision = new Date(input.revision);
-    req.editedSections = editedSections(input);
+    req.editedSections = editedSections({ ...input, clear: input.clear.filter(key => {
+      const [section, field] = key.split('.');
+      return Object.hasOwn(current[section] || {}, field);
+    }) });
     req.accessScreenChanged = Object.hasOwn(input.content, 'accessScreen');
     return update(req, res, next);
   };
