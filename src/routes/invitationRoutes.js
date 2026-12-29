@@ -448,6 +448,7 @@ const selfRegisterGuestBody = z.object({
 }).strict();
 
 router.get('/public/:slug', publicInvitationLimiter, controller.publicBySlug);
+router.use('/public/:slug', require('../utils/publicEventValidity').requirePublicInvitationValidity);
 router.post('/public/:slug/self-register-guest', publicInvitationLimiter, validate(z.object({ body: selfRegisterGuestBody })), controller.selfRegisterGuest);
 router.get('/public/:slug/album', publicInvitationLimiter, controller.requirePublicAccess, albumController.publicApproved);
 router.get('/public/:slug/dedications', publicInvitationLimiter, controller.requirePublicAccess, dedicationController.listInvitationPublic);
@@ -490,6 +491,9 @@ router.post('/:id/visual-revisions', validate(z.object({ body: z.object({
 }).strict() })), visualDesignRevisionController.create);
 router.post('/:id/visual-revisions/:revisionId/restore', visualDesignRevisionController.restore);
 router.delete('/:id/visual-revisions/:revisionId', visualDesignRevisionController.remove);
+require('../services/invitationSave').routes(router, {
+  Invitation: require('../models/Invitation'), update: controller.update, schema: invitationUpdateBody
+});
 router.patch('/:id', validate(z.object({ body: invitationUpdateBody })), controller.update);
 router.delete('/:id', controller.remove);
 router.post('/:id/publish', validate(z.object({ body: z.object({

@@ -235,6 +235,7 @@ async function getPublicEvent(portalSlug) {
     error.code = 'PORTAL_DISABLED';
     throw error;
   }
+  await require('../utils/publicEventValidity').assertPublicEventAvailable(event);
   return event;
 }
 

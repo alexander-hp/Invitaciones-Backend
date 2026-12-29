@@ -499,6 +499,27 @@ function isLegacyPro(user) {
   return ['pro', 'organizer', 'studio', 'planner_studio'].includes(user?.plan);
 }
 
+function eventValidityEnd(event) {
+  if (event?.planExpiresAt) return new Date(event.planExpiresAt);
+  if (!event?.createdAt && !event?.planActivatedAt) return null;
+  return planExpiresAt(event.planActivatedAt || event.createdAt, event.plan || 'free');
+}
+
+function eventPublicAvailability(user, event) {
+  if (!event || event.status === 'archived') return 'unavailable';
+  if (event.plannerCovered && event.mode === 'invitation' &&
+      user?.subscriptionCurrentPeriodEnd && isSubscriptionActive(user)) return 'active';
+  if (!(eventValidityEnd(event) > new Date())) return 'expired';
+  if (event.mode === 'standalone_album') {
+    return (event.addons || []).some(addon =>
+      ['product_album_basic', 'product_album_large'].includes(addon.packageKey)) ? 'active' : 'expired';
+  }
+  if (event.mode === 'external_dashboard') {
+    return isEventPlanActive(event) && getPlanDefinition(event.plan).limits.external_portal ? 'active' : 'expired';
+  }
+  return 'active';
+}
+
 function isEventPlanActive(event) {
   if (!event?.plan || event.plan === 'free') return false;
   const normalized = normalizePlan(event.plan);
@@ -793,12 +814,16 @@ function planExpiresAt(fromDate, planKey) {
   const definition = getPlanDefinition(planKey);
   if (definition.durationMonths) {
     const expiresAt = new Date(fromDate || Date.now());
-    expiresAt.setMonth(expiresAt.getMonth() + definition.durationMonths);
+    const day = expiresAt.getUTCDate();
+    expiresAt.setUTCDate(1);
+    expiresAt.setUTCMonth(expiresAt.getUTCMonth() + definition.durationMonths);
+    const daysInMonth = new Date(Date.UTC(expiresAt.getUTCFullYear(), expiresAt.getUTCMonth() + 1, 0)).getUTCDate();
+    expiresAt.setUTCDate(Math.min(day, daysInMonth));
     return expiresAt;
   }
   if (definition.durationDays) {
     const expiresAt = new Date(fromDate || Date.now());
-    expiresAt.setDate(expiresAt.getDate() + definition.durationDays);
+    expiresAt.setUTCDate(expiresAt.getUTCDate() + definition.durationDays);
     return expiresAt;
   }
   return undefined;
@@ -816,6 +841,8 @@ module.exports = {
   getPlanLimits,
   isSubscriptionActive,
   isEventPlanActive,
+  eventValidityEnd,
+  eventPublicAvailability,
   effectivePlanKey,
   getEffectivePlanDefinition,
   getEffectivePlanLimits,

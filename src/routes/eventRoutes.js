@@ -277,6 +277,7 @@ const memberUpdateBody = z.object({
   status: z.enum(['invited', 'active', 'disabled']).optional()
 }).strict().refine((body) => Object.keys(body).length > 0, 'Se requiere al menos un campo');
 
+router.use('/public/:portalSlug', require('../utils/publicEventValidity').requireExternalEventValidity);
 router.get('/public/:portalSlug', controller.publicByPortalSlug);
 router.get('/public/:portalSlug/album', albumController.publicEventApproved);
 router.post('/public/:portalSlug/guest-access', validate(z.object({ body: publicEmailBody })), controller.publicGuestAccess);
@@ -289,6 +290,14 @@ router.post('/', validate(z.object({ body: eventBody })), controller.create);
 router.post('/member-invites/:token/accept', controller.acceptMemberInvite);
 router.get('/:eventId/logs', eventLogController.list);
 router.get('/:id', controller.get);
+// Never send or replace unrelated externalContent when saving the invitation editor.
+const schedule = z.object({
+  revision: z.string().datetime().optional(),
+  date: eventBody.shape.date.optional(),
+  time: eventBody.shape.time.optional(),
+  songRequestSettings: eventBody.shape.externalContent.unwrap().shape.songRequestSettings
+}).strict().refine(body => Object.keys(body).some(field => field !== 'revision'));
+router.patch('/:id/invitation-schedule', validate(z.object({ body: schedule })), controller.updateInvitationSchedule);
 router.patch('/:id', validate(z.object({ body: eventUpdateBody })), controller.update);
 router.post('/:eventId/send-email', validate(z.object({ params: z.object({ eventId: z.string().min(12) }), body: messageTypeBody })), controller.sendEmailBulk);
 router.post('/:eventId/check-in-link', validate(z.object({ body: checkInLinkBody })), checkInController.createLink);

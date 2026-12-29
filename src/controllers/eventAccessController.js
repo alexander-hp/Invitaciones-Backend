@@ -78,6 +78,14 @@ async function getActiveAccess(token) {
   if (!evaluation.ok) {
     throw buildAccessLinkError(evaluation);
   }
+  const event = await Event.findById(access.event)
+    .select('owner status mode plan planExpiresAt planActivatedAt createdAt plannerCovered addons');
+  if (!event) {
+    throw Object.assign(new Error('El evento asociado a este enlace ya no está disponible.'), {
+      statusCode: 404, code: 'EVENT_NOT_FOUND'
+    });
+  }
+  await require('../utils/publicEventValidity').assertPublicEventAvailable(event);
   return access;
 }
 

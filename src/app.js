@@ -54,6 +54,10 @@ app.use(express.json({
   }
 }));
 app.use(express.urlencoded({ extended: true }));
+app.use('/api/invitations/:id/draft', (req, res, next) => {
+  if (req.rawBody?.length > 8192) return res.status(413).json({ message: 'Cambio demasiado grande.' });
+  next();
+});
 app.use(morgan(env.nodeEnv === 'production' ? 'combined' : 'dev', {
   skip: (req) => req.originalUrl.startsWith('/api/guests/whatsapp-pass/')
 }));

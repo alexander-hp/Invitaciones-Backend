@@ -239,6 +239,19 @@ exports.get = asyncHandler(async (req, res) => {
   res.json({ event: result.event, access: result.access });
 });
 
+exports.updateInvitationSchedule = asyncHandler(async (req, res) => {
+  const result = await findOwnedOrMemberEvent(req.params.id, req.user, 'edit_event');
+  if (!result) return res.status(404).json({ message: 'Evento no encontrado o sin permisos' });
+  const { songRequestSettings, revision, ...fields } = req.validated.body;
+  if (songRequestSettings) fields['externalContent.songRequestSettings'] = songRequestSettings;
+  const filter = { _id: result.event._id };
+  if (revision) filter.updatedAt = new Date(revision);
+  const event = await Event.findOneAndUpdate(filter, { $set: fields }, { new: true, runValidators: true });
+  if (!event && revision) return res.status(409).json({ message: 'El evento cambió en otra sesión.' });
+  if (!event) return res.status(404).json({ message: 'Evento no encontrado' });
+  res.json({ event });
+});
+
 exports.update = asyncHandler(async (req, res) => {
   const result = await findOwnedOrMemberEvent(req.params.id, req.user, 'edit_event');
   if (!result) {
