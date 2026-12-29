@@ -482,7 +482,8 @@ router.post('/public/:slug/song-lookup', publicInvitationLimiter, controller.req
 
 router.use(protect);
 router.get('/', controller.list);
-router.get('/preview/:slug', controller.previewBySlug);
+router.get('/preview/:slug', controller.preview);
+router.get('/:id/preview', controller.preview);
 router.post('/', validate(z.object({ body: invitationCreateBody })), controller.create);
 router.get('/:id/visual-revisions', visualDesignRevisionController.list);
 router.post('/:id/visual-revisions', validate(z.object({ body: z.object({

@@ -76,16 +76,26 @@ function plainInvitationContent(value) {
   return JSON.parse(JSON.stringify(plain));
 }
 
-function publicInvitation(invitation, { allowWhiteLabel = false, useDraft = false } = {}) {
+function publicInvitation(invitation, { allowWhiteLabel = false, useDraft = false, visualPreview = false } = {}) {
   const sourceContent = !useDraft && invitation.status === 'published' && invitation.publishedContent
     ? invitation.publishedContent
     : invitation.content;
   const content = plainInvitationContent(sourceContent);
   if (useDraft) require('../services/textDrafts').withTexts(content, invitation.textDrafts);
   else if (!invitation.publishedContent) delete content.textLayer;
-  if (useDraft && content.visualDesignDraft?.sections?.length && (!content.template || content.template === 'visual-builder')) {
-    content.visualDesign = content.visualDesignDraft;
+  if (useDraft && content.visualDesignDraft?.sections?.length && (visualPreview || !content.template || content.template === 'visual-builder')) {
+    content.visualDesign = { ...content.visualDesignDraft, active: true };
     content.template = 'visual-builder';
+  }
+  if (useDraft && visualPreview) {
+    if (!content.visualDesign?.sections?.length) {
+      throw Object.assign(new Error('Guarda un diseño visual antes de abrir su vista previa.'), { statusCode: 409 });
+    }
+    content.template = 'visual-builder';
+    content.visualDesign = { ...content.visualDesign, active: true };
+    delete content.customHtml;
+    delete content.textLayer;
+    delete content.sourceTemplateKey;
   }
   delete content.visualDesignDraft;
   delete content.privateAlbum;
@@ -392,9 +402,10 @@ exports.list = asyncHandler(async (req, res) => {
   res.json({ invitations: await Promise.all(invitations.map(invitation => privateMedia.invitationView(invitation, invitation, privateMedia.PRIVATE_SECONDS))) });
 });
 
-exports.previewBySlug = asyncHandler(async (req, res) => {
-  const rawSlug = String(req.params.slug || '').toLowerCase().trim();
-  const invitation = await Invitation.findOne({ slug: rawSlug }).select('+textDrafts')
+exports.preview = asyncHandler(async (req, res) => {
+  const { id, slug } = req.params;
+  if (id && !/^[a-f\d]{24}$/i.test(id)) return res.status(400).json({ message: 'Invitación no válida.' });
+  const invitation = await Invitation.findOne(id ? { _id: id } : { slug: slug.toLowerCase().trim() }).select('+textDrafts')
     .populate('event template')
     .populate('owner', 'plan subscriptionPlan subscriptionStatus subscriptionCurrentPeriodEnd');
 
@@ -410,8 +421,11 @@ exports.previewBySlug = asyncHandler(async (req, res) => {
   }
 
   const limits = getEffectivePlanLimits(invitation.owner, invitation.event);
-  if (env.privateMediaEnabled) res.set('Cache-Control', 'private, no-store');
-  res.json({ invitation: await privateMedia.invitationView(publicInvitation(invitation, { allowWhiteLabel: Boolean(limits.whiteLabel), useDraft: true }), invitation, privateMedia.PRIVATE_SECONDS, !isOwner) });
+  res.set('Cache-Control', 'private, no-store');
+  const draft = publicInvitation(invitation, {
+    allowWhiteLabel: Boolean(limits.whiteLabel), useDraft: true, visualPreview: req.query.mode === 'visual'
+  });
+  res.json({ invitation: await privateMedia.invitationView(draft, invitation, privateMedia.PRIVATE_SECONDS, !isOwner) });
 });
 
 exports.create = asyncHandler(async (req, res) => {

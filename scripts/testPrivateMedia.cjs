@@ -94,6 +94,28 @@ async function main() {
     const unrelated=(await (await call('/api/invitations',{token:auth(bob)})).json()).invitations;
     assert.equal(unrelated.length,0);
     await call('/api/invitations/preview/media-qa',{token:auth(bob),status:404});
+    const previewPath = '/api/invitations/'+invitation.id+'/preview';
+    await call(previewPath,{status:401});
+    await call(previewPath,{token:auth(bob),status:404});
+    await call('/api/invitations/invalid/preview',{token:auth(alice),status:400});
+    await call(previewPath+'?mode=visual',{token:auth(alice),status:409});
+    const previewResponse = await call(previewPath,{token:auth(alice)});
+    assert.equal(previewResponse.headers.get('cache-control'),'private, no-store');
+    assertSigned((await previewResponse.json()).invitation.content.coverImageUrl,draft);
+    const unsent = await Invitation.create({
+      owner:alice._id,event:event._id,slug:'draft-qa',status:'draft',accessMode:'open',
+      content:{template:'boda-jardin-imperial',headline:'',visualDesignDraft:{sections:[{title:'Preview QA'}]}}
+    });
+    const byId = '/api/invitations/'+unsent.id+'/preview';
+    const visual = (await (await call(byId+'?mode=visual',{token:auth(alice)})).json()).invitation;
+    assert.equal(visual.content.template,'visual-builder');
+    assert.equal(visual.content.visualDesign.active,true);
+    assert.equal(visual.content.visualDesign.sections[0].title,'Preview QA');
+    const original = (await (await call(byId,{token:auth(alice)})).json()).invitation;
+    assert.equal(original.content.template,'boda-jardin-imperial');
+    assert.equal(original.content.headline,'');
+    assert.equal((await Invitation.findById(unsent.id)).status,'draft');
+    await Invitation.deleteOne({_id:unsent.id});
     const signed = new URL(view.content.coverImageUrl);
     const read = await call(signed.pathname+signed.search,{status:302});
     assert.equal(read.headers.get('cache-control'),'private, no-store');
