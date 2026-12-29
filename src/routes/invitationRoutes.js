@@ -481,6 +481,10 @@ router.post('/public/:slug/song-requests', publicInvitationLimiter, controller.r
 router.post('/public/:slug/song-lookup', publicInvitationLimiter, controller.requirePublicAccess, songRequestController.lookupYouTubePublic);
 
 router.use(protect);
+router.get('/:id/access-requests', controller.listAccessRequests);
+router.post('/:id/access-requests/:requestId', validate(z.object({
+  body: z.object({approve: z.boolean()}).strict()
+})), controller.reviewAccessRequest);
 router.get('/', controller.list);
 router.get('/preview/:slug', controller.preview);
 router.get('/:id/preview', controller.preview);

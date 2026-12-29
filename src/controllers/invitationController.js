@@ -4,6 +4,7 @@ const slugify = require('slugify');
 const Invitation = require('../models/Invitation');
 const Event = require('../models/Event');
 const Guest = require('../models/Guest');
+const AccessRequest = require('../models/InvitationAccessRequest');
 const Template = require('../models/Template');
 const AlbumAsset = require('../models/AlbumAsset');
 const Dedication = require('../models/Dedication');
@@ -201,7 +202,7 @@ function buildAccessGateData(invitation) {
       selfRegTitle: rawAccessScreen.selfRegTitle || 'Solicitar Invitación',
       selfRegSubtitle: rawAccessScreen.selfRegSubtitle || 'Ingresa tus datos para solicitar acceso a la lista oficial.',
       selfRegButtonText: rawAccessScreen.selfRegButtonText || 'ENVIAR SOLICITUD',
-      selfRegSuccessMessage: rawAccessScreen.selfRegSuccessMessage || '¡Solicitud recibida! Los organizadores revisarán tu petición y te enviarán tu NIP y pase por correo.',
+      selfRegSuccessMessage: rawAccessScreen.selfRegSuccessMessage || '',
       selfRegGroup: rawAccessScreen.selfRegGroup || 'Solicitudes de Acceso',
       selfRegRequireApproval: rawAccessScreen.selfRegRequireApproval !== false,
       selfRegMaxGuests: Number(rawAccessScreen.selfRegMaxGuests || 0)
@@ -658,7 +659,8 @@ exports.remove = asyncHandler(async (req, res) => {
     AlbumAsset.updateMany({ invitation: invitation._id }, { $unset: { invitation: '' } }),
     Dedication.updateMany({ invitation: invitation._id }, { $unset: { invitation: '' } }),
     Rsvp.updateMany({ invitation: invitation._id }, { $unset: { invitation: '' } }),
-    VisualDesignRevision.deleteMany({ invitation: invitation._id })
+    VisualDesignRevision.deleteMany({ invitation: invitation._id }),
+    AccessRequest.deleteMany({ invitation: invitation._id })
   ]);
 
   await Invitation.deleteOne({ _id: invitation._id });
@@ -798,7 +800,7 @@ exports.guestAccess = asyncHandler(async (req, res) => {
       }
     } else {
       const expectedPin = String(accessScreen.eventPin || '').trim();
-      if (expectedPin && providedPin.toLowerCase() !== expectedPin.toLowerCase()) {
+      if (!expectedPin || providedPin.toLowerCase() !== expectedPin.toLowerCase()) {
         const error = new Error('El NIP de acceso del evento es incorrecto.');
         error.statusCode = 401;
         throw error;
@@ -922,6 +924,76 @@ exports.guestActivity = asyncHandler(async (req, res) => {
   res.json(privateMedia.albumView(publicGuestActivity({ guest, rsvp, albumUploads, songRequests, dedications }), albumUploads));
 });
 
+function accessError(statusCode, message) {
+  return Object.assign(new Error(message), {statusCode});
+}
+
+function privateRegistration(invitation, limits, passes) {
+  const content = invitation.publishedContent || invitation.content;
+  const gate = {...content?.visualDesign?.accessScreen, ...content?.accessScreen};
+  if (gate.allowSelfRegistration !== true || !limits.self_registration) {
+    throw accessError(403, 'No se admiten solicitudes en esta invitación.');
+  }
+  const max = Math.min(10, Math.max(1, Number(gate.selfRegMaxGuests) || 1));
+  if (passes > max) throw accessError(400, 'La solicitud supera los pases permitidos.');
+  return gate;
+}
+
+async function enrollGuest(invitation, event, limits, gate, applicant, session) {
+  const group = String(gate.selfRegGroup || 'Solicitudes de Acceso').trim();
+  const {name, email, phone, companions} = applicant;
+  const candidate = {owner:event.owner, event:event._id, name, email, phone, group, allowedCompanions:companions};
+  if (invitation.accessMode === 'specific_users' && !guestMatchesSpecificRules(candidate, invitation.rsvpSettings)) {
+    throw accessError(409, 'El grupo o el contacto debe estar autorizado en las reglas de acceso.');
+  }
+  if (await Guest.countDocuments({owner:event.owner, event:event._id}).session(session) >= limits.guests) {
+    throw accessError(409, 'Se alcanzó el límite de invitados del plan.');
+  }
+  const [guest] = await Guest.create([candidate], {session});
+  return guest;
+}
+
+async function ownedInvitation(req) {
+  const id = req.params.id;
+  const invitation = /^[a-f0-9]{24}$/i.test(id) && await Invitation.findOne({_id:id,owner:req.user._id}).select('event');
+  if (!invitation) throw accessError(404, 'Invitación no encontrada.');
+  return invitation;
+}
+
+exports.listAccessRequests = asyncHandler(async (req,res) => {
+  const invitation = await ownedInvitation(req);
+  res.set('Cache-Control','private, no-store');
+  const requests = await AccessRequest.find({invitation:invitation._id}).sort({createdAt:1}).select('name email phone companions createdAt');
+  res.json({requests});
+});
+
+exports.reviewAccessRequest = asyncHandler(async (req,res) => {
+  const invitation = await ownedInvitation(req);
+  if (!/^[a-f0-9]{24}$/i.test(req.params.requestId)) throw accessError(404,'Solicitud no encontrada.');
+  const filter = {invitation:invitation._id, _id:req.params.requestId};
+  const {approve} = req.validated.body;
+  await withInvitationRsvpWrite(invitation._id, async (fresh, session) => {
+    const applicant = await AccessRequest.findOne(filter).session(session);
+    if (!applicant) throw accessError(404,'Esta solicitud ya se atendió.');
+    if (approve) {
+      const event = await Event.findById(fresh.event).session(session);
+      if (!event || !['guest_list','specific_users'].includes(fresh.accessMode)) {
+        throw accessError(409, 'La invitación ya no tiene acceso privado.');
+      }
+      const limits = getEffectivePlanLimits(req.user, event);
+      const gate = privateRegistration(fresh, limits, applicant.companions+1);
+      try {
+        await enrollGuest(fresh, event, limits, gate, applicant, session);
+      } catch (err) {
+        if (err.code === 11000) throw accessError(409, 'El contacto ya está en la lista. Revisa Invitados.');
+        throw err;
+      }
+    }
+    await AccessRequest.deleteOne(filter, {session});
+  });
+  res.json({approved:approve});
+});
+
 exports.selfRegisterGuest = asyncHandler(async (req, res) => {
   const invitation = await Invitation.findOne({ slug: req.params.slug, status: 'published' })
     .populate('owner', 'email name plan planExpiresAt subscriptionStatus subscriptionPlan subscriptionCurrentPeriodEnd');
@@ -950,11 +1022,27 @@ exports.selfRegisterGuest = asyncHandler(async (req, res) => {
 
   const companionsCount = Number(companions || 0);
   const guestStatus = ['confirmed', 'pending', 'declined'].includes(status) ? status : 'confirmed';
-  const { guest, isNew } = await withInvitationRsvpWrite(invitation._id, async (fresh, session) => {
+  const outcome = await withInvitationRsvpWrite(invitation._id, async (fresh, session) => {
     const limits = getEffectivePlanLimits(invitation.owner, event);
     const contactOr = [];
     if (emailNormalized) contactOr.push({ email: emailNormalized });
     if (phoneNormalized) contactOr.push({ phone: phoneNormalized });
+    if (['guest_list','specific_users'].includes(fresh.accessMode)) {
+      const gate = privateRegistration(fresh, limits, companionsCount+1);
+      if (!emailNormalized) throw accessError(400, 'Escribe un correo para solicitar acceso.');
+      const applicant = {name:name.trim(), email:emailNormalized, phone:phoneNormalized, companions:companionsCount};
+      const filter = {invitation:fresh._id, email:emailNormalized};
+      if (await Guest.exists({event:event._id, $or:contactOr}).session(session)) {
+        return {registration:'existing'};
+      }
+      if (gate.selfRegRequireApproval !== false) {
+        await AccessRequest.updateOne(filter, {$setOnInsert:applicant}, {upsert:true, session});
+        return {registration:'pending'};
+      }
+      const enrolled = await enrollGuest(fresh, event, limits, gate, applicant, session);
+      await AccessRequest.deleteOne(filter,{session});
+      return {registration:gate.requirePin ? 'pin' : 'accepted', guest:enrolled};
+    }
     let guest = contactOr.length ? await Guest.findOne({ owner: event.owner, event: event._id, $or: contactOr }).session(session) : null;
     const isNew = !guest;
     const selfRegSection = (fresh.publishedContent || fresh.content)?.visualDesign?.sections?.find(s => s.type === 'selfRegister' && s.enabled !== false);
@@ -1011,6 +1099,17 @@ exports.selfRegisterGuest = asyncHandler(async (req, res) => {
     return { guest, isNew };
   });
 
+  const {guest, isNew, registration} = outcome;
+  if (registration) {
+    if (registration === 'accepted') return res.status(201).json({
+      ok:true, guest:publicGuest(guest), guestSessionToken:signGuestSession(event,guest,invitation.slug),
+      message:'Ya estás en la lista.'
+    });
+    const pending = registration === 'pending';
+    return res.status(pending ? 202 : 200).json({ok:true, pending, message: pending
+      ? 'Solicitud recibida. Podrás entrar cuando el anfitrión la apruebe.'
+      : 'Usa la pantalla de acceso con tus datos de invitado y el NIP si se solicita.'});
+  }
   // Log activity
   try {
     logEventActivity({

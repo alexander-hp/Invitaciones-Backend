@@ -5,14 +5,16 @@ const { S3Client, HeadBucketCommand, CreateBucketCommand, PutBucketCorsCommand }
 
 const endpoint = 'http://127.0.0.1:14566';
 const Bucket = 'velisse-dev-media';
-const origin = 'http://127.0.0.1:4204';
+const accessPreview = process.argv.includes('--access-preview');
+const origin = accessPreview ? 'http://127.0.0.1:4208' : 'http://127.0.0.1:4204';
+const apiPort = accessPreview ? '4008' : '4000';
 if (process.env.NODE_ENV === 'production') throw new Error('Development only');
 Object.assign(process.env, {
-  NODE_ENV: 'development', VELISSE_LOCAL_MEDIA: '1', PORT: '4000',
+  NODE_ENV: 'development', VELISSE_LOCAL_MEDIA: '1', PORT: apiPort,
   MONGODB_URI: 'mongodb://127.0.0.1:27017/invitaciones',
   JWT_SECRET: crypto.randomBytes(48).toString('hex'),
   CLIENT_URL: origin, FRONTEND_URL: origin, PUBLIC_BASE_URL: origin,
-  API_PUBLIC_BASE_URL: 'http://127.0.0.1:4000/api', PRIVATE_MEDIA_API_BASE_URL: '',
+  API_PUBLIC_BASE_URL: `http://127.0.0.1:${apiPort}/api`, PRIVATE_MEDIA_API_BASE_URL: '',
   PRIVATE_MEDIA_ENABLED: 'true', MEDIA_LEGACY_BASE_URLS: '', MEDIA_PUBLIC_BASE_URL: '',
   AWS_ENDPOINT_URL_S3: endpoint, AWS_IGNORE_CONFIGURED_ENDPOINT_URLS: 'false',
   AWS_REGION: 'us-east-1', AWS_S3_BUCKET: Bucket,
@@ -40,7 +42,7 @@ async function prepare() {
     }
   }
   await s3.send(new PutBucketCorsCommand({Bucket, CORSConfiguration: {CORSRules: [{
-    AllowedOrigins: [origin, 'http://localhost:4204'], AllowedMethods: ['GET', 'HEAD', 'PUT'],
+    AllowedOrigins: ['http://127.0.0.1:4204', 'http://localhost:4204','http://127.0.0.1:4208'], AllowedMethods: ['GET', 'HEAD', 'PUT'],
     AllowedHeaders: ['*'], ExposeHeaders: ['ETag']
   }]}}));
   s3.destroy();
