@@ -1,4 +1,5 @@
 const EventTable = require('../models/EventTable');
+const Event = require('../models/Event');
 const Guest = require('../models/Guest');
 const { assertEffectivePlanFeature } = require('../config/plans');
 const asyncHandler = require('../utils/asyncHandler');
@@ -81,10 +82,24 @@ async function tableSummary(owner, eventId) {
 }
 
 exports.list = asyncHandler(async (req, res) => {
-  const { event, ownerPlanUser } = await requireEventAccess({ eventId: req.params.eventId, user: req.user, permission: 'manage_tables', select: '_id title plan planExpiresAt' });
+  const { event, ownerPlanUser } = await requireEventAccess({ eventId: req.params.eventId, user: req.user, permission: 'manage_tables', select: '_id title plan planExpiresAt seatingSize' });
   assertEffectivePlanFeature(ownerPlanUser, event, 'tables', 'La gestión de mesas está disponible desde el plan Essential');
   const tables = await tableSummary(event.owner, event._id);
-  res.json({ tables });
+  res.json({ tables, seatingSize: event.seatingSize });
+});
+
+exports.resize = asyncHandler(async (req, res) => {
+  const { event, ownerPlanUser } = await requireEventAccess({
+    eventId: req.params.eventId, user: req.user, permission: 'manage_tables'
+  });
+  assertEffectivePlanFeature(ownerPlanUser, event, 'seating_chart', 'El croquis requiere un plan compatible');
+  const seatingSize = req.validated.body;
+  const updated = await Event.findOneAndUpdate({ _id: event._id, owner: event.owner },
+    { $set: { seatingSize } }, { new: true, runValidators: true }).select('seatingSize');
+  if (!updated) return res.status(404).json({ message: 'Evento no encontrado' });
+  logEventActivity({ eventId: event._id, actor: req.user, actorType: 'user',
+    category: 'table', action: 'table_updated', description: 'Medidas del croquis modificadas', metadata: seatingSize });
+  res.json({ seatingSize: updated.seatingSize });
 });
 
 exports.create = asyncHandler(async (req, res) => {

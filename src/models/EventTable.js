@@ -12,6 +12,7 @@ const eventTableSchema = new mongoose.Schema({
   floor: { type: Number, default: 1 },
   floorName: { type: String, trim: true, default: 'Planta Baja' },
   shape: { type: String, default: 'round' },
+  layoutGroup: { type: String, maxlength: 64 },
   width: { type: Number, default: 120 },
   height: { type: Number, default: 120 }
 }, { timestamps: true });

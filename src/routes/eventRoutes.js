@@ -191,6 +191,7 @@ const tableBody = z.object({
   floor: z.number().int().optional(),
   floorName: z.string().optional(),
   shape: z.string().optional(),
+  layoutGroup: z.string().max(64).regex(/^[a-zA-Z0-9_-]*$/).optional(),
   width: z.number().int().min(10).max(1200).optional(),
   height: z.number().int().min(10).max(1200).optional()
 }).passthrough();
@@ -303,6 +304,9 @@ router.patch('/:id', validate(z.object({ body: eventUpdateBody })), controller.u
 router.post('/:eventId/send-email', validate(z.object({ params: z.object({ eventId: z.string().min(12) }), body: messageTypeBody })), controller.sendEmailBulk);
 router.post('/:eventId/check-in-link', validate(z.object({ body: checkInLinkBody })), checkInController.createLink);
 router.get('/:eventId/tables', tableController.list);
+router.patch('/:eventId/tables/layout', validate(z.object({
+  body: z.object({ width: z.number().min(4).max(100), height: z.number().min(4).max(100) }).strict()
+})), tableController.resize);
 router.post('/:eventId/tables/batch', validate(z.object({ body: tableBatchBody })), tableController.createBatch);
 router.post('/:eventId/tables', validate(z.object({ body: tableBody })), tableController.create);
 router.post('/:eventId/tables/auto-assign', validate(z.object({ body: tableAutoAssignBody })), tableController.autoAssign);

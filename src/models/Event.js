@@ -151,6 +151,10 @@ const eventSchema = new mongoose.Schema({
   hosts: [{ type: String, trim: true }],
   date: { type: Date, required: true },
   time: { type: String, trim: true },
+  seatingSize: {
+    width: { type: Number, min: 4, max: 100 },
+    height: { type: Number, min: 4, max: 100 }
+  },
   venue: {
     name: String,
     address: String,
