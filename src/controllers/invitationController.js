@@ -509,6 +509,7 @@ exports.update = asyncHandler(async (req, res) => {
     }
   }
   const updatePayload = { ...req.validated.body };
+  if (req.editedSections?.length) updatePayload.$addToSet = {editedSections:{$each:req.editedSections}};
   const linked = require('../services/textDrafts').linkFormChanges(currentInvitation, updatePayload.content);
   if (linked) updatePayload.textDrafts = linked;
   if (currentInvitation.status === 'published' && req.validated.body.content) {

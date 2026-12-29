@@ -80,6 +80,28 @@ function mergeChanges(current, input, schema) {
   return { ...body, ...validated };
 }
 
+function editedSections(delta) {
+  const result = new Set();
+  if (Object.keys(delta.rsvpSettings).length) result.add('rsvp');
+  if (delta.fields.accessMode) result.add('access');
+  if (delta.fields.slug) result.add('content');
+  const keys = [...Object.keys(delta.content), ...delta.clear.map(k=>k.split('.')[1])];
+  const fields = {
+    content:['headline','subheadline','brandLogoUrl','brandMonogramUrl','passLogoUrl','hideBranding'],
+    story:['storyBody','storyTitle','message'], access:['accessScreen'], style:['palette'],
+    backgroundMusic:['musicUrl','sectionMusic','sectionMusicCues','musicSettings'],
+    gallery:['gallery','galleryItems','coverImageUrl','gallerySettings'],
+    guestAlbum:['privateAlbum','moderationSettings'],dedications:['dedicationSettings'],
+    songRequests:['songRequestSettings'], giftRegistry:['giftRegistry'],digitalEnvelope:['digitalEnvelope'],
+    itinerary:['itinerary'],locations:['locations'],lodging:['lodging']
+  };
+  for (const [section,names] of Object.entries(fields)) {
+    if (names.some(name=>keys.includes(name))) result.add(section);
+  }
+  if (keys.some(k=>k.startsWith('dressCode'))) result.add('dressCode');
+  return [...result];
+}
+
 function routes(router, { Invitation, update, schema, protectPart = Part }) {
   const handler = require('../utils/asyncHandler');
   const ownerFilter = req => ({ _id: parse(objectId, req.params.id), owner: req.user._id });
@@ -89,6 +111,7 @@ function routes(router, { Invitation, update, schema, protectPart = Part }) {
     const current = await Invitation.findOne(ownerFilter(req)).select('updatedAt content rsvpSettings').lean();
     req.validated = { body: mergeChanges(current, input, schema) };
     req.saveRevision = new Date(input.revision);
+    req.editedSections = editedSections(input);
     req.accessScreenChanged = Object.hasOwn(input.content, 'accessScreen');
     return update(req, res, next);
   };

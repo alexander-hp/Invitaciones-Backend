@@ -124,7 +124,9 @@ async function main() {
     const formSave = await call('/api/invitations/'+unsent.id+'/draft',{method:'PATCH',token:auth(alice),body:{
       revision:textState.revision,fields:{},content:{headline:'Ada y Luis'},rsvpSettings:{},clear:[]
     }});
-    assert.equal((await formSave.json()).invitation.textDrafts,undefined);
+    const savedForm = (await formSave.json()).invitation;
+    assert.equal(savedForm.textDrafts,undefined);
+    assert.deepEqual(savedForm.editedSections,['content']);
     const afterForm = (await (await call(byId,{token:auth(alice)})).json()).invitation;
     assert.equal(afterForm.content.headline,'Ada y Luis');
     assert.deepEqual(afterForm.content.textLayer.entries,[[keyTitle,'Ada y Luis']]);

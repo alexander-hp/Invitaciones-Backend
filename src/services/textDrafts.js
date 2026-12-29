@@ -131,9 +131,19 @@ function routes(router, Invitation) {
       }
     }
     if (Object.keys(shared).length && current.status === 'published' && !current.publishedContent) set.publishedContent = current.content;
+    const sections = new Set();
+    for (const [key,value] of input.entries) {
+      if (previous.get(key)===value) continue;
+      const field = binding(key);
+      const section = key.match(/(?:^|\/)sec:([a-zA-Z]+)(?:\/|__)/)?.[1];
+      if (field) sections.add(field.startsWith('story') ? 'story' : 'content');
+      else if (section) sections.add(section==='hero' ? 'content' : section);
+    }
+    const update = { $set:set };
+    if (sections.size) update.$addToSet = {editedSections:{$each:[...sections]}};
     const updated = await Invitation.findOneAndUpdate(
       { ...owner(req), updatedAt: current.updatedAt, 'content.template': input.template },
-      { $set: set },
+      update,
       { new: true, timestamps: false }
     ).select('updatedAt content.headline content.subheadline content.storyTitle content.storyBody +textDrafts').lean();
     if (!updated) fail(409, 'Otra sesión guardó primero.');
