@@ -4,6 +4,13 @@ const { getSignedUrl } = require('@aws-sdk/s3-request-presigner');
 const env = require('../config/env');
 
 const s3 = new S3Client({ region: env.awsRegion });
+// Only the isolated local launcher can issue HTTP media references on loopback.
+const localMedia = env.nodeEnv === 'development' && process.env.VELISSE_LOCAL_MEDIA === '1'
+  && process.env.AWS_ENDPOINT_URL_S3 === 'http://127.0.0.1:14566' && env.s3Bucket === 'velisse-dev-media';
+const mediaUrls = /https?:\/\/[^\s"'<>`(),;]+/gi;
+function allowedBase(url) {
+  return url.protocol === 'https:' || (localMedia && url.origin === 'http://127.0.0.1:4000');
+}
 const AUDIENCE = 'velisse-media-read';
 const DESIGN_FOLDERS = new Set(['assets', 'covers', 'gallery', 'music']);
 const FOLDERS = new Set([...DESIGN_FOLDERS, 'album', 'whatsapp-media']);
@@ -22,7 +29,7 @@ function parseKey(key) {
 
 function canonicalBase() {
   const url = new URL(env.privateMediaApiBaseUrl || env.apiPublicBaseUrl);
-  if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash || !/\/api\/?$/.test(url.pathname)) {
+  if (!allowedBase(url) || url.username || url.password || url.search || url.hash || !/\/api\/?$/.test(url.pathname)) {
     throw new Error('Private media requires a canonical HTTPS API URL');
   }
   return url.href.replace(/\/$/, '') + '/assets/file';
@@ -33,13 +40,13 @@ function bases() {
   if (env.s3Bucket) configured.push(`https://${env.s3Bucket}.s3.${env.awsRegion}.amazonaws.com`, `https://${env.s3Bucket}.s3.amazonaws.com`);
   return configured.filter(Boolean).map(value => {
     const url = new URL(value);
-    if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) throw new Error('Invalid managed media base');
+    if (!allowedBase(url) || url.username || url.password || url.search || url.hash) throw new Error('Invalid managed media base');
     return { origin: url.origin, path: url.pathname.replace(/\/$/, '') + '/' };
   });
 }
 
 function parseReference(value) {
-  if (typeof value !== 'string' || !/^https:\/\//i.test(value)) return null;
+  if (typeof value !== 'string' || !/^https?:\/\//i.test(value)) return null;
   let url;
   try { url = new URL(value); } catch { return null; }
   if (url.username || url.password || url.hash || /(?:\/|%2f)(?:\.{1,2}|%2e(?:%2e)?)(?:\/|%2f)/i.test(value) || /\\/.test(value)) return null;
@@ -78,7 +85,7 @@ function verifyTicket(key, ticket) {
 // Transform only complete URLs, including URLs embedded in the existing HTML/CSS fields.
 // Unknown URLs and bundled static assets are untouched; managed keys are never fetched from the input host.
 function mapTree(value, mapper) {
-  if (typeof value === 'string') return value.replace(/https:\/\/[^\s"'<>`(),;]+/gi, candidate => mapper(candidate));
+  if (typeof value === 'string') return value.replace(mediaUrls, candidate => mapper(candidate));
   if (Array.isArray(value)) return value.map(item => mapTree(item, mapper));
   if (value && typeof value === 'object' && !(value instanceof Date) && !Buffer.isBuffer(value)) {
     if (value.toObject) return mapTree(value.toObject({ flattenMaps: true }), mapper);

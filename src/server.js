@@ -5,7 +5,8 @@ const mongoose = require('mongoose');
 
 async function bootstrap() {
   await connectDatabase();
-  const server = app.listen(env.port, () => {
+  const host = env.nodeEnv === 'development' && process.env.VELISSE_LOCAL_MEDIA === '1' ? '127.0.0.1' : undefined;
+  const server = app.listen(env.port, host, () => {
     console.log(`Invitaciones API listening on http://localhost:${env.port}/api`);
   });
   let stopping = false;

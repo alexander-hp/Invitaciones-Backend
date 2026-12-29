@@ -1,0 +1,13 @@
+services:
+  storage:
+    image: localstack/localstack:3.8.1
+    ports:
+      - "127.0.0.1:14566:4566"
+    environment:
+      SERVICES: s3
+      DISABLE_EVENTS: "1"
+      PERSISTENCE: "1"
+    volumes:
+      - media:/var/lib/localstack
+volumes:
+  media:

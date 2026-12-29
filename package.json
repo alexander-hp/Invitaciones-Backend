@@ -14,6 +14,7 @@
         "db:local:down": "docker compose down",
         "dev:local": "npm run db:local && npm run dev",
         "start:local": "npm run db:local && npm run start",
+        "dev:media": "docker compose -p velisse-dev-media -f compose.media.local.yml up -d && node scripts/startLocalMedia.cjs",
         "smoke:local": "npm run db:local && npm run smoke:mvp",
         "docker:up": "docker compose up --build",
         "docker:down": "docker compose down",
