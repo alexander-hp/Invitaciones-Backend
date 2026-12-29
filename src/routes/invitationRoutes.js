@@ -429,9 +429,9 @@ const publicSongRequestBody = z.object({
 
 const dedicationBody = z.object({
   guest: z.string().min(12).optional(),
-  publicName: z.string().min(2).max(120).optional(),
-  email: z.string().email().optional(),
-  message: z.string().min(2).max(1000),
+  publicName: z.string().trim().min(2).max(120).optional().or(z.literal('')),
+  email: z.string().trim().email().optional().or(z.literal('')),
+  message: z.string().trim().min(2).max(1000),
   type: z.enum(['dedication', 'wish', 'memory', 'toast']).optional(),
   visibility: z.enum(['public', 'hosts_only']).optional()
 }).strict();
