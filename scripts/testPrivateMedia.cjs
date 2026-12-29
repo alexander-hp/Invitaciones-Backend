@@ -114,6 +114,20 @@ async function main() {
     const original = (await (await call(byId,{token:auth(alice)})).json()).invitation;
     assert.equal(original.content.template,'boda-jardin-imperial');
     assert.equal(original.content.headline,'');
+    const keyTitle = 'div.ji-hero-inner-content__h1__ji-hero-headline__1';
+    const texts = '/api/invitations/'+unsent.id+'/text-drafts';
+    const textSave = await call(texts,{method:'PUT',token:auth(alice),body:{
+      template:original.content.template,revision:unsent.updatedAt,entries:[[keyTitle,'Nora y Alex']]
+    }});
+    const textState = await textSave.json();
+    assert.equal(textState.shared.headline,'Nora y Alex');
+    const formSave = await call('/api/invitations/'+unsent.id+'/draft',{method:'PATCH',token:auth(alice),body:{
+      revision:textState.revision,fields:{},content:{headline:'Ada y Luis'},rsvpSettings:{},clear:[]
+    }});
+    assert.equal((await formSave.json()).invitation.textDrafts,undefined);
+    const afterForm = (await (await call(byId,{token:auth(alice)})).json()).invitation;
+    assert.equal(afterForm.content.headline,'Ada y Luis');
+    assert.deepEqual(afterForm.content.textLayer.entries,[[keyTitle,'Ada y Luis']]);
     assert.equal((await Invitation.findById(unsent.id)).status,'draft');
     await Invitation.deleteOne({_id:unsent.id});
     const signed = new URL(view.content.coverImageUrl);

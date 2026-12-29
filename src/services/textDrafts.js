@@ -20,21 +20,42 @@ function active(content) {
   return tpl;
 }
 
+// Only bind known native template slots. Similar wording in a decorative
+// caption is not evidence that it is a reference to an invitation field.
+const sharedFields = ['headline', 'subheadline', 'storyTitle', 'storyBody'];
+function binding(key) {
+  const parts = key.split('__');
+  const classes = parts.at(-2).split('.');
+  for (const name of classes) {
+    if (/^(?:ji-(?:hero-headline|gate-title)|[a-z]+-hero-title|(?:[a-z]+-)?env-(?:title|headline)|nw-pub-(?:env-title|headline)|tpl3-headline|bmf-headline|bcl-title-hero|bcp-monumental-title|card-headline|xv-footer-title|eleganza-intro-title|rosas-intro-title|perle-intro-names)$/.test(name)) return 'headline';
+    if (/^(?:ji-hero-subheadline|[a-z]+-hero-(?:subtitle|cursive)|(?:[a-z]+-)?env-(?:sub|subtitle)|nw-pub-(?:env-subtitle|subheadline)|tpl3-subheadline|card-subtitle|bmf-cursive-tag|bcp-cursive-accent|bcl-cursive-hero|md-hero-invitation-text)$/.test(name)) return 'subheadline';
+    if (/^(?:ji-story-prose|story-paragraph|story-text|bmf-story-text|nw-pub-message-text|md-welcome-text|story-body-text)$/.test(name)) return 'storyBody';
+    if ((key.includes('sec:story') || key.includes('ji-editorial-sheet')) && /^(?:ji-section-title|section-title|bdf-section-heading|md-section-title|bcp-heading|h2)$/.test(name)) return 'storyTitle';
+  }
+}
+
+function linkedEntries(draft, content) {
+  return draft.entries.map(([key,value]) => {
+    const field = binding(key);
+    return [key, field && draft.linked?.includes(field) ? content[field] ?? '' : value];
+  });
+}
+
 function withTexts(content, drafts) {
   const template = active(content);
   const draft = template && drafts?.find(item => item.template === template);
-  if (draft) content.textLayer = { template, entries: draft.entries };
+  if (draft) content.textLayer = { template, entries: linkedEntries(draft, content) };
   else delete content.textLayer;
   return content;
 }
 
-function nextHistory(current, input, now) {
+function nextHistory(current, input, now, before = []) {
   const {template, entries, checkpoint, label} = input;
   if (new Set(entries.map(([key]) => key)).size !== entries.length) fail(400, 'Texto repetido.');
   if (Buffer.byteLength(JSON.stringify(entries)) > 64000) fail(413, 'Reduce el tamaño de los textos.');
   const drafts = current.textDrafts || [];
   const item = drafts.find(d => d.template === template);
-  const previous = item?.entries || [];
+  const previous = item ? linkedEntries(item,current.content) : [];
   const versions = [...(item?.versions || [])];
   const changed = JSON.stringify(previous) !== JSON.stringify(entries);
   if (changed && !drafts.some(d => d.template === template) && drafts.length >= 12) {
@@ -45,10 +66,10 @@ function nextHistory(current, input, now) {
   const stamp = now.toISOString();
   const automatic = changed && (!item || now - Date.parse(item.lastCheckpoint) >= 300000);
   if (automatic || (checkpoint && changed)) {
-    versions.unshift({ time: stamp, label: checkpoint && item ? 'Borrador anterior' : 'Antes de editar', entries: previous });
+    versions.unshift({ time: stamp, label: checkpoint && item ? 'Borrador anterior' : 'Antes de editar', entries: [...previous,...before] });
   }
   if (checkpoint) versions.unshift({ time: stamp, label: label || 'Versión guardada', entries });
-  const draft = { template, entries, versions: versions.slice(0, 12),
+  const draft = { template, entries, linked:item?.linked || [], versions: versions.slice(0, 12),
     lastCheckpoint: checkpoint || automatic ? stamp : item?.lastCheckpoint };
   const result = [draft, ...drafts.filter(d => d.template !== template)];
   if (result.length > 12 || Buffer.byteLength(JSON.stringify(result)) > 2097152) {
@@ -63,14 +84,14 @@ function routes(router, Invitation) {
     return { _id: req.params.id, owner: req.user._id };
   };
   const read = async req => {
-    const current = await Invitation.findOne(owner(req)).select('content.template updatedAt +textDrafts').lean();
+    const current = await Invitation.findOne(owner(req)).select('status publishedContent content updatedAt +textDrafts').lean();
     if (!current) fail(404, 'Invitación no encontrada.');
     return current;
   };
-  const respond = (res, doc, tpl) => {
+  const respond = (res, doc, tpl, shared = {}) => {
     const item = doc.textDrafts?.find(d => d.template === tpl);
     res.set('Cache-Control', 'private, no-store');
-    res.json({ template: tpl, revision: doc.updatedAt, entries: item?.entries || [], versions: item?.versions || [] });
+    res.json({ template: tpl, revision: doc.updatedAt, entries: item ? linkedEntries(item,doc.content) : [], versions: item?.versions || [], shared });
   };
   router.get('/:id/text-drafts/:template', asyncHandler(async (req,res) => {
     const current = await read(req);
@@ -83,14 +104,44 @@ function routes(router, Invitation) {
     if (current.updatedAt.toISOString() !== input.revision || input.template !== active(current.content)) {
       fail(409, 'Cambió la versión o la plantilla. Conserva tu copia.');
     }
-    const next = nextHistory(current, input, new Date());
+    const item = current.textDrafts?.find(d => d.template === input.template);
+    const previous = new Map(item ? linkedEntries(item,current.content) : []);
+    const shared = {};
+    const before = [];
+    for (const [key,value] of input.entries) {
+      const field = binding(key);
+      if (!field || previous.get(key) === value) continue;
+      if (!Object.hasOwn(shared,field) && !previous.has(key)) {
+        before.push([key,current.content[field] ?? (field === 'storyBody' ? current.content.message : '') ?? '']);
+      }
+      shared[field] = value;
+    }
+    const next = nextHistory(current, input, new Date(), before);
+    const set = {textDrafts:next, updatedAt:new Date(Math.max(Date.now(),+current.updatedAt+1))};
+    for (const field of Object.keys(shared)) {
+      set['content.'+field] = shared[field];
+      if (field === 'storyBody') set['content.message'] = shared[field];
+      for (const draft of next) {
+        if (draft.entries.some(([key]) => binding(key) === field)) {
+          draft.linked = [...new Set([...(draft.linked || []),field])];
+        }
+      }
+    }
+    if (Object.keys(shared).length && current.status === 'published' && !current.publishedContent) set.publishedContent = current.content;
     const updated = await Invitation.findOneAndUpdate(
       { ...owner(req), updatedAt: current.updatedAt, 'content.template': input.template },
-      { $set: { textDrafts: next, updatedAt: new Date(Math.max(Date.now(), +current.updatedAt + 1)) } },
+      { $set: set },
       { new: true, timestamps: false }
-    ).select('updatedAt +textDrafts').lean();
+    ).select('updatedAt content.headline content.subheadline content.storyTitle content.storyBody +textDrafts').lean();
     if (!updated) fail(409, 'Otra sesión guardó primero.');
-    respond(res, updated, input.template);
+    respond(res, updated, input.template, shared);
   }));
 }
-module.exports = { routes, withTexts, nextHistory };
+function linkFormChanges(current, content) {
+  if (!content || !current.textDrafts?.length) return;
+  const changed = sharedFields.filter(field => Object.hasOwn(content,field) && content[field] !== current.content?.[field]);
+  if (!changed.length) return;
+  return current.textDrafts.map(draft => ({...draft, linked:[...new Set([...(draft.linked || []),
+    ...changed.filter(field=>draft.entries.some(([key])=>binding(key)===field))])]}));
+}
+module.exports = { routes, withTexts, nextHistory, linkFormChanges };

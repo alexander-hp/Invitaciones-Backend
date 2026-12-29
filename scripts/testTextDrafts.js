@@ -15,7 +15,12 @@ const fake={
   findOne:filter=>query(()=>match(filter) ? model : null),
   findOneAndUpdate:(filter,op)=>query(()=>{
     if (race) {race=false;model.updatedAt=new Date(+model.updatedAt+1);}
-    return match(filter) ? Object.assign(model,op.$set) : null;
+    if (!match(filter)) return null;
+    for (const [key,value] of Object.entries(op.$set)) {
+      if (key.startsWith('content.')) model.content[key.slice(8)] = value;
+      else model[key] = value;
+    }
+    return model;
   })
 };
 const app=express();
@@ -69,6 +74,18 @@ async function run(){
     let current=model;
     for(let n=0;n<22;n++)current={textDrafts:nextHistory(current,{...edit,checkpoint:true},new Date())};
     assert.equal(current.textDrafts[0].versions.length,12);
+    const title='div.ji-hero-inner-content__h1__ji-hero-headline__1';
+    const synced=await send({...edit,revision:restored.revision,entries:[[title,'Dos'],[key,'Leyenda']],checkpoint:true});
+    assert.equal(synced.shared.headline,'Dos');
+    assert.equal(model.content.headline,'Dos');
+    assert.equal(model.publishedContent.headline,'Original');
+    assert.equal(new Map(synced.versions[1].entries).get(title),'Original');
+    model.content.headline='Tres';
+    assert.deepEqual((await send()).entries,[[title,'Tres'],[key,'Leyenda']]);
+    assert.equal(withTexts({...model.content},model.textDrafts).textLayer.entries[0][1],'Tres');
+    const empty=await send({...edit,revision:synced.revision,entries:[[title,''],[key,'Leyenda']]});
+    assert.equal(empty.shared.headline,'');
+    assert.equal(model.content.headline,'');
     console.log('PASS text drafts: owner, schema, stale/racing writes, history, reload, restore, public isolation');
   } finally { server.close(); }
 }

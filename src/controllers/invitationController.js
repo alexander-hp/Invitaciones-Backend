@@ -490,7 +490,7 @@ exports.create = asyncHandler(async (req, res) => {
 
 exports.update = asyncHandler(async (req, res) => {
   const currentInvitation = await Invitation.findOne({ _id: req.params.id, owner: req.user._id })
-    .select('_id event slug status content publishedContent updatedAt');
+    .select('_id event slug status content publishedContent updatedAt +textDrafts');
   if (!currentInvitation) {
     const error = new Error('Invitacion no encontrada');
     error.statusCode = 404;
@@ -509,6 +509,8 @@ exports.update = asyncHandler(async (req, res) => {
     }
   }
   const updatePayload = { ...req.validated.body };
+  const linked = require('../services/textDrafts').linkFormChanges(currentInvitation, updatePayload.content);
+  if (linked) updatePayload.textDrafts = linked;
   if (currentInvitation.status === 'published' && req.validated.body.content) {
     if (!currentInvitation.publishedContent) {
       updatePayload.publishedContent = plainInvitationContent(currentInvitation.content);
@@ -529,9 +531,9 @@ exports.update = asyncHandler(async (req, res) => {
     }
   }
   const filter = { _id: req.params.id, owner: req.user._id };
-  if (req.saveRevision) filter.updatedAt = req.saveRevision;
+  if (req.saveRevision || linked) filter.updatedAt = req.saveRevision || currentInvitation.updatedAt;
   const invitation = await Invitation.findOneAndUpdate(filter, updatePayload, { new: true });
-  if (!invitation && req.saveRevision) {
+  if (!invitation && filter.updatedAt) {
     const error = new Error('Otra sesión guardó cambios. Revisa la versión más reciente antes de continuar.');
     error.statusCode = 409;
     throw error;
