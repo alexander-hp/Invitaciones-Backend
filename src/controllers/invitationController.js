@@ -81,7 +81,7 @@ function publicInvitation(invitation, { allowWhiteLabel = false, useDraft = fals
     ? invitation.publishedContent
     : invitation.content;
   const content = plainInvitationContent(sourceContent);
-  if (useDraft) require('../services/textDrafts').withTexts(content, invitation.textDrafts);
+  if (useDraft) require('../services/textDrafts').withTexts(content, invitation.textDrafts, true);
   else if (!invitation.publishedContent) delete content.textLayer;
   if (useDraft && content.visualDesignDraft?.sections?.length && (visualPreview || !content.template || content.template === 'visual-builder')) {
     content.visualDesign = { ...content.visualDesignDraft, active: true };

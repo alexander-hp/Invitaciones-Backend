@@ -41,11 +41,14 @@ function linkedEntries(draft, content) {
   });
 }
 
-function withTexts(content, drafts) {
+function withTexts(content, drafts, preview = false) {
   const template = active(content);
   const draft = template && drafts?.find(item => item.template === template);
   if (draft) content.textLayer = { template, entries: linkedEntries(draft, content) };
   else delete content.textLayer;
+  if (preview && draft) {
+    content.textLayer.bindings = Object.fromEntries(draft.entries.map(([key]) => [key,binding(key)]).filter(([,field])=>field));
+  }
   return content;
 }
 
