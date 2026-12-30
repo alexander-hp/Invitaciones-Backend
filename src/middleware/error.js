@@ -37,6 +37,7 @@ function errorHandler(error, req, res, _next) {
     code: error.code || undefined,
     feature: error.feature || undefined,
     requiredPlan: error.requiredPlan || undefined,
+    expiresAt: error.expiresAt || undefined,
     details: error.details || undefined,
     accessGate: error.accessGate || (error.details && error.details.accessGate) || undefined
   });

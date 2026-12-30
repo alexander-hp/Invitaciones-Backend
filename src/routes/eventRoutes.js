@@ -245,7 +245,8 @@ const accessLinkSectionsBody = z.object({
 const accessLinkBody = z.object({
   role: z.enum(['check_in', 'album_review', 'photographer', 'album_view', 'client_view', 'guest_ops', 'dj', 'integration_api', 'guest_portal']),
   label: z.string().max(120).optional(),
-  days: z.number().int().min(1).max(90).optional(),
+  days: z.number().int().min(1).max(365).optional(),
+  expiresAt: z.string().datetime().optional(),
   sections: accessLinkSectionsBody.optional()
 }).strict();
 const accessLinkUpdateBody = z.object({

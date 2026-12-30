@@ -13,6 +13,7 @@ const asyncHandler = require('../utils/asyncHandler');
 const { initialModerationStatus, notifyReviewStatus } = require('../utils/moderation');
 const { deriveSongPriority, decorateSongRequest, orderSongRequests } = require('../utils/songQueue');
 const { logEventActivity } = require('../services/eventLogService');
+const { evaluateAccessLinkState, buildAccessLinkError } = require('../utils/accessLinkValidity');
 const { signGuestSession, verifyGuestSessionForEvent } = require('../utils/guestSession');
 const { searchYouTubeVideo } = require('./songRequestController');
 const privateMedia = require('../services/privateMedia');
@@ -36,13 +37,19 @@ function hasPermission(access, permission) {
 
 
 async function getActiveAccess(token) {
-  const access = await EventAccessToken.findOne({ token, revokedAt: { $exists: false }, expiresAt: { $gt: new Date() } });
-  if (!access) {
-    const error = new Error('Link externo invalido o expirado');
-    error.statusCode = 404;
-    throw error;
+  const access = await EventAccessToken.findOne({ token });
+  const evaluation = evaluateAccessLinkState(access);
+  if (!evaluation.ok) {
+    throw buildAccessLinkError(evaluation);
   }
-  await require('../utils/publicEventValidity').assertPublicEventAvailable(await Event.findById(access.event));
+  const event = await Event.findById(access.event)
+    .select('owner status mode plan planExpiresAt planActivatedAt createdAt plannerCovered addons');
+  if (!event) {
+    throw Object.assign(new Error('El evento asociado a este enlace ya no está disponible.'), {
+      statusCode: 404, code: 'EVENT_NOT_FOUND'
+    });
+  }
+  await require('../utils/publicEventValidity').assertPublicEventAvailable(event);
   return access;
 }
 
@@ -141,6 +148,13 @@ exports.session = asyncHandler(async (req, res) => {
         : 'slug status content.sectionSettings'
     )
   ]);
+
+  if (!event) {
+    const error = new Error('El evento asociado a este enlace ya no está disponible.');
+    error.statusCode = 404;
+    error.code = 'EVENT_NOT_FOUND';
+    throw error;
+  }
 
   const portalSections = resolvePortalSections({ event, invitation, access });
 

@@ -16,6 +16,7 @@ const env = require('../config/env');
 const { getEffectivePlanLimits, assertEffectivePlanFeature, isSubscriptionActive } = require('../config/plans');
 const { getPlannerUsage, withPlannerSlotLock } = require('../services/plannerSlots');
 const privateMedia = require('../services/privateMedia');
+const { computeAccessLinkExpiresAt } = require('../utils/accessLinkValidity');
 
 function normalizeEmail(email) {
   return String(email || '').toLowerCase().trim();
@@ -370,7 +371,13 @@ exports.createAccessLink = asyncHandler(async (req, res) => {
     error.feature = 'external_access';
     throw error;
   }
-  const days = Number(req.validated.body.days || 7);
+  const expiresAt = computeAccessLinkExpiresAt({
+    days: req.validated.body.days,
+    explicitExpiresAt: req.validated.body.expiresAt,
+    eventDate: event.date,
+    planExpiresAt: event.planExpiresAt,
+    role: req.validated.body.role
+  });
   const access = await EventAccessToken.create({
     owner: req.user._id,
     event: event._id,
@@ -378,7 +385,7 @@ exports.createAccessLink = asyncHandler(async (req, res) => {
     role: req.validated.body.role,
     label: req.validated.body.label,
     ...(req.validated.body.sections ? { sections: req.validated.body.sections } : {}),
-    expiresAt: new Date(Date.now() + days * 24 * 60 * 60 * 1000)
+    expiresAt
   });
   res.status(201).json({
     link: serializeAccessLink(access)

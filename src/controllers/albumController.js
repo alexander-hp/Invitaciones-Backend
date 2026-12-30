@@ -152,7 +152,7 @@ exports.publicApproved = asyncHandler(async (req, res) => {
   const owner = await User.findById(invitation.owner).select('plan subscriptionPlan subscriptionStatus subscriptionCurrentPeriodEnd');
   const event = await Event.findById(invitation.event);
   assertEffectivePlanFeature(owner, event, 'collective_album', 'El álbum colectivo está disponible desde el plan Essential');
-  const assets = await AlbumAsset.find({ invitation: invitation._id, status: 'approved' })
+  const assets = await AlbumAsset.find({ event: invitation.event, status: 'approved' })
     .select('url uploaderName createdAt tags')
     .sort('-createdAt')
     .limit(100);

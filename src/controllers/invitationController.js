@@ -74,7 +74,9 @@ function publicTemplate(template) {
 function plainInvitationContent(value) {
   if (!value) return {};
   const plain = value?.toObject ? value.toObject({ flattenMaps: true }) : value;
-  return JSON.parse(JSON.stringify(plain));
+  return JSON.parse(JSON.stringify(plain, (_key, val) => (
+    val instanceof Map ? Object.fromEntries(val.entries()) : val
+  )));
 }
 
 function publicInvitation(invitation, { allowWhiteLabel = false, useDraft = false, visualPreview = false } = {}) {
