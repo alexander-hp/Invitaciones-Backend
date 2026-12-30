@@ -32,7 +32,7 @@ function computeAccessLinkExpiresAt({
 
   const explicitDate = toValidDate(explicitExpiresAt);
   if (explicitDate) {
-    return explicitDate;
+    return new Date(Math.min(explicitDate.getTime(), nowDate.getTime() + MAX_ACCESS_DAYS * MS_PER_DAY));
   }
 
   const hasExplicitDays = days !== undefined && days !== null && days !== '';
@@ -94,7 +94,7 @@ function evaluateAccessLinkState(access, now = new Date()) {
 
   const nowDate = toValidDate(now) || new Date();
   const expiresAt = toValidDate(access.expiresAt);
-  if (expiresAt && nowDate.getTime() > expiresAt.getTime()) {
+  if (!expiresAt || nowDate.getTime() > expiresAt.getTime()) {
     return {
       ok: false,
       state: 'expired',

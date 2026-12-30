@@ -75,7 +75,13 @@ function run() {
   });
   assert.strictEqual(shortStaff.getTime(), now.getTime() + 5 * MS_PER_DAY);
 
-  console.log('OK: VEL-03 external portal validity tests passed (6/6 assertions).');
+  const maxExpiry = computeAccessLinkExpiresAt({
+    now, explicitExpiresAt: new Date(now.getTime() + 500 * MS_PER_DAY)
+  });
+  assert.strictEqual(maxExpiry.getTime(), now.getTime() + 365 * MS_PER_DAY);
+  assert.strictEqual(evaluateAccessLinkState({}, now).ok, false);
+  assert.strictEqual(evaluateAccessLinkState({ expiresAt: 'invalid' }, now).ok, false);
+  console.log('OK: VEL-03 external portal validity tests passed.');
 }
 
 run();
