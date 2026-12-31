@@ -41,6 +41,13 @@ const paymentSchema = new mongoose.Schema({
   billingType: { type: String, enum: ['one_time', 'subscription'], default: 'one_time' },
   scope: { type: String, enum: ['event', 'account'], default: 'event' },
   stripeSessionId: String,
+  stripePaymentIntentId: { type: String, unique: true, sparse: true, select: false },
+  stripeChargeId: { type: String, select: false },
+  reconciliation: {
+    state: { type: String, enum: ['pending', 'partial_review', 'full_review', 'dispute_review', 'revoking', 'reconciled'] },
+    refundedAmount: Number,
+    lastEventId: { type: String, select: false }
+  },
   stripeEventId: String,
   stripeCustomerId: String,
   stripeSubscriptionId: String,

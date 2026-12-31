@@ -27,6 +27,7 @@ const { requireEventAccess } = require('../utils/eventAccess');
 const { assertStripeAccount, priceIdForPlan, priceMatchesPlan, canonicalPlans } = require('../config/stripeCatalog');
 const { getPlannerUsage: getPlannerUsageForUser, assignPlannerSlot, withPlannerSlotLock } = require('../services/plannerSlots');
 const { isSafePortalConfiguration } = require('../config/stripePortal');
+const refunds = require('../services/testRefundReconciliation');
 
 const stripe = env.stripeSecretKey ? new Stripe(env.stripeSecretKey, { timeout: 15000, maxNetworkRetries: 1 }) : null;
 
@@ -273,6 +274,8 @@ async function fulfillCheckout(payment, session, stripeEventId) {
     session.mode === mode && session.currency === payment.currency && session.amount_total === payment.amount;
   if (!matches || session.status !== 'complete' || session.payment_status !== 'paid' ||
       payment.status === 'refunded') return false;
+  const track = mode === 'payment' && env.stripeMode === 'test' && session.livemode === false;
+  if (track && !await refunds.bindCheckout(payment, session)) return false;
   if (payment.status === 'paid') return true;
 
   payment = await Payment.findOneAndUpdate({ _id: payment._id, status: { $in: ['pending', 'failed'] } }, [
@@ -299,6 +302,7 @@ async function fulfillCheckout(payment, session, stripeEventId) {
   payment.status = 'paid';
   payment.paidAt = payment.activationStartedAt;
   payment.stripeEventId = stripeEventId;
+  if (track) payment.$where = { status: { $ne: 'refunded' } };
   await payment.save();
   return true;
 }
@@ -528,6 +532,8 @@ async function createCheckout(req, res) {
   }
   if (checkoutMode === 'subscription') {
     sessionPayload.subscription_data = { metadata };
+  } else if (env.stripeMode === 'test') {
+    sessionPayload.payment_intent_data = { metadata };
   }
 
   const session = await stripe.checkout.sessions.create(sessionPayload, { idempotencyKey: 'velisse-checkout-' + payment._id });
@@ -716,6 +722,11 @@ exports.webhook = asyncHandler(async (req, res) => {
   }
   await assertStripeAccount(stripe);
   console.log('Stripe event:', event.type);
+
+  if (env.stripeMode === 'test' && event.livemode === false && refunds.handles(event.type)) {
+    await refunds.reconcile(stripe, event);
+    return res.json({ received: true });
+  }
 
   if (['checkout.session.completed', 'checkout.session.async_payment_succeeded'].includes(event.type)) {
     const session = await stripe.checkout.sessions.retrieve(event.data.object.id);

@@ -34,6 +34,7 @@ S3Client.prototype.send = async function(command) {
   return {};
 };
 const sessions = new Map();
+const charges = new Map();
 const subscriptions = new Map();
 let checkoutPayload;
 let portalPayload;
@@ -48,6 +49,7 @@ const stripeModule = require.resolve('stripe');
 require('stripe');
 require.cache[stripeModule].exports = class {
   constructor() {
+    this.charges = { retrieve: async id => charges.get(id) };
     this.checkout = { sessions: {
       create: async (payload, options) => {
         if (checkoutIdempotency.has(options.idempotencyKey)) return checkoutIdempotency.get(options.idempotencyKey);
@@ -318,6 +320,47 @@ async function main() {
   assert.equal(revised.content.hideBranding, false);
   assert.equal(revised.content.headline, 'New headline');
   console.log('Branding add-on, publication and editing after revocation: OK');
+
+  const previousMode = env.stripeMode;
+  env.stripeMode = 'test';
+  const extra = await request('/api/payments/checkout', 'POST', {package:'addon_white_label', event:branded.id}, auth);
+  const sandbox = sessions.get(extra.sessionId);
+  assert.deepEqual(checkoutPayload.payment_intent_data.metadata, sandbox.metadata);
+  Object.assign(sandbox, {livemode:false, payment_intent:'pi_test_brand', payment_status:'paid'});
+  const refund = {id:'re_test', charge:'ch_test_brand', payment_intent:sandbox.payment_intent,
+    currency:'mxn', amount:sandbox.amount_total, status:'pending'};
+  const charge = {id:refund.charge, payment_intent:sandbox.payment_intent, livemode:false,
+    metadata:sandbox.metadata, currency:'mxn', amount:sandbox.amount_total, status:'succeeded',
+    captured:true, paid:true, disputed:false, amount_refunded:0, refunded:false,
+    refunds:{has_more:false,data:[refund]}};
+  charges.set(charge.id,charge);
+  const deliver = (type, object, status=200, livemode=false) => request('/webhook','POST',
+    {type,id:'evt_'+type,livemode,data:{object}},null,status,{'stripe-signature':'test-valid'});
+  const paymentRow = () => Payment.findById(extra.payment._id).select('+stripePaymentIntentId');
+  await deliver('refund.created',refund,400,true);
+  await deliver('refund.created',refund,503);
+  await deliver('checkout.session.completed',sandbox);
+  assert.equal((await paymentRow()).stripePaymentIntentId,sandbox.payment_intent);
+  await deliver('refund.created',refund);
+  assert.equal((await paymentRow()).reconciliation.state,'pending');
+  refund.status='succeeded';
+  charge.amount_refunded=charge.amount;
+  charge.refunded=true;
+  charge.refunds.has_more=true;
+  await deliver('refund.updated',refund);
+  assert.equal((await paymentRow()).status,'paid');
+  charge.refunds.has_more=false;
+  const otherPayment = new mongoose.Types.ObjectId();
+  await Event.updateOne({_id:branded.id},{$push:{addons:{packageKey:'addon_white_label',paymentId:otherPayment}}});
+  await deliver('charge.refunded',charge);
+  await deliver('refund.updated',refund);
+  await deliver('checkout.session.completed',sandbox);
+  const finalPayment = await paymentRow();
+  assert.equal(finalPayment.status,'refunded');
+  assert.equal(finalPayment.reconciliation.state,'reconciled');
+  assert.deepEqual((await Event.findById(branded.id)).addons.map(row=>String(row.paymentId)),[String(otherPayment)]);
+  env.stripeMode = previousMode;
+  console.log('Test refunds, early delivery, mode isolation, incomplete evidence and independent add-ons: OK');
 
   const standalone = await request('/api/payments/checkout', 'POST', { package: 'external_dashboard_12m' }, auth);
   const standaloneSession = sessions.get(standalone.sessionId);
