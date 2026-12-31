@@ -76,7 +76,7 @@ function plainInvitationContent(value) {
   )));
 }
 
-function publicInvitation(invitation, { allowWhiteLabel = false, useDraft = false } = {}) {
+function publicInvitation(invitation, { allowWhiteLabel = false, useDraft = false, planFeatures } = {}) {
   const sourceContent = !useDraft && invitation.status === 'published' && invitation.publishedContent
     ? invitation.publishedContent
     : invitation.content;
@@ -148,6 +148,7 @@ function publicInvitation(invitation, { allowWhiteLabel = false, useDraft = fals
     rsvpSettings: invitation.rsvpSettings,
     content,
     publishedAt: invitation.publishedAt,
+    planFeatures: planFeatures || undefined,
     event: publicEvent(invitation.event),
     template: publicTemplate(invitation.template)
   };
@@ -241,7 +242,10 @@ function publicGuestActivity({ guest, rsvp, albumUploads, songRequests, dedicati
     rsvp: rsvp ? {
       id: rsvp._id, response: rsvp.response, companions: rsvp.companions,
       companionNames: rsvp.companionNames || [], attendingCount: rsvp.attendingCount,
-      customAnswers: rsvp.customAnswers || [], message: rsvp.message,
+      mealPreference: rsvp.mealPreference || '',
+      dietaryRestrictions: rsvp.dietaryRestrictions || '',
+      menuSelection: rsvp.menuSelection || '',
+      customAnswers: rsvp.customAnswers || [], message: rsvp.message || '',
       createdAt: rsvp.createdAt, updatedAt: rsvp.updatedAt
     } : null,
     albumUploads: albumUploads.map((asset) => ({
@@ -397,7 +401,7 @@ exports.previewBySlug = asyncHandler(async (req, res) => {
   }
 
   const limits = getEffectivePlanLimits(invitation.owner, invitation.event);
-  res.json({ invitation: publicInvitation(invitation, { allowWhiteLabel: Boolean(limits.whiteLabel), useDraft: true }) });
+  res.json({ invitation: publicInvitation(invitation, { allowWhiteLabel: Boolean(limits.whiteLabel), useDraft: true, planFeatures: { qrCheckIn: Boolean(limits.qr_checkin), vipPasses: Boolean(limits.vip_passes) } }) });
 });
 
 exports.create = asyncHandler(async (req, res) => {
@@ -669,7 +673,7 @@ exports.publicBySlug = asyncHandler(async (req, res) => {
     }
   }
   const limits = getEffectivePlanLimits(invitation.owner, invitation.event);
-  res.json({ invitation: publicInvitation(invitation, { allowWhiteLabel: limits.whiteLabel }) });
+  res.json({ invitation: publicInvitation(invitation, { allowWhiteLabel: limits.whiteLabel, planFeatures: { qrCheckIn: Boolean(limits.qr_checkin), vipPasses: Boolean(limits.vip_passes) } }) });
 });
 
 exports.requirePublicAccess = asyncHandler(async (req, _res, next) => {
