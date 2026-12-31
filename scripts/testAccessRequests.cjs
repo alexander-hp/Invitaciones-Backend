@@ -64,7 +64,23 @@ async function run() {
     await enter(applicant,undefined,401);
     const access = await enter(applicant,gate.eventPin);
     assert.ok(access.guestSessionToken);
-    await call(entry,{token:access.guestSessionToken});
+    const session = {token:access.guestSessionToken};
+    const features = {qrCheckIn:true, vipPasses:true};
+    const publicView = await (await call(entry,session)).json();
+    assert.deepEqual(publicView.invitation.planFeatures, features);
+    const preview = '/api/invitations/'+closed.id+'/preview';
+    await call(preview+'?mode=visual',{token:auth(alice),status:409});
+    const draft = await call(preview,{token:auth(alice)});
+    assert.match(draft.headers.get('cache-control'),/private, no-store/);
+    assert.deepEqual((await draft.json()).invitation.planFeatures, features);
+    const menu = {mealPreference:'Vegetariano',dietaryRestrictions:'Sin nueces',menuSelection:'Opción B'};
+    await call('/api/rsvps/public/access-qa',{...session,method:'POST',status:201,
+      body:{guest:approvedGuest.id,email:applicant,name:approvedGuest.name,response:'confirmed',...menu}});
+    const activity = await (await call(entry+'/my-status',session)).json();
+    for (const [key,value] of Object.entries(menu)) assert.equal(activity.rsvp[key],value);
+    const other = await enter(guest.email,gate.eventPin);
+    assert.equal((await (await call(entry+'/my-status',{token:other.guestSessionToken})).json()).rsvp,null);
+    console.log('PASS QR/VIP in public and private views, menu round-trip and guest isolation');
     assert.equal((await submit(applicant,200)).guest,undefined);
     await submit('not-approved@example.test',202);
     await review((await pendingList())[0]._id,false);

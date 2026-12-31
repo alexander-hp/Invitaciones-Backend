@@ -79,7 +79,11 @@ function plainInvitationContent(value) {
   )));
 }
 
-function publicInvitation(invitation, { allowWhiteLabel = false, useDraft = false, visualPreview = false } = {}) {
+function publicPlanFeatures(limits) {
+  return { qrCheckIn: Boolean(limits.qr_checkin), vipPasses: Boolean(limits.vip_passes) };
+}
+
+function publicInvitation(invitation, { allowWhiteLabel = false, useDraft = false, visualPreview = false, planFeatures } = {}) {
   const sourceContent = !useDraft && invitation.status === 'published' && invitation.publishedContent
     ? invitation.publishedContent
     : invitation.content;
@@ -163,6 +167,7 @@ function publicInvitation(invitation, { allowWhiteLabel = false, useDraft = fals
     rsvpSettings: invitation.rsvpSettings,
     content,
     publishedAt: invitation.publishedAt,
+    planFeatures,
     event: publicEvent(invitation.event),
     template: publicTemplate(invitation.template)
   };
@@ -260,13 +265,22 @@ function publicGuest(guest) {
   };
 }
 
+function guestMenuAnswer(rsvp, key) {
+  // The RSVP writer appends menu choices after user-defined answers.
+  const value = rsvp[key] ?? rsvp.customAnswers?.findLast(answer => answer.key === key)?.value;
+  return typeof value === 'string' ? value : '';
+}
+
 function publicGuestActivity({ guest, rsvp, albumUploads, songRequests, dedications }) {
   return {
     guest: publicGuest(guest),
     rsvp: rsvp ? {
       id: rsvp._id, response: rsvp.response, companions: rsvp.companions,
       companionNames: rsvp.companionNames || [], attendingCount: rsvp.attendingCount,
-      customAnswers: rsvp.customAnswers || [], message: rsvp.message,
+      mealPreference: guestMenuAnswer(rsvp, 'mealPreference'),
+      dietaryRestrictions: guestMenuAnswer(rsvp, 'dietaryRestrictions'),
+      menuSelection: guestMenuAnswer(rsvp, 'menuSelection'),
+      customAnswers: rsvp.customAnswers || [], message: rsvp.message || '',
       createdAt: rsvp.createdAt, updatedAt: rsvp.updatedAt
     } : null,
     albumUploads: albumUploads.map((asset) => ({
@@ -426,7 +440,8 @@ exports.preview = asyncHandler(async (req, res) => {
   const limits = getEffectivePlanLimits(invitation.owner, invitation.event);
   res.set('Cache-Control', 'private, no-store');
   const draft = publicInvitation(invitation, {
-    allowWhiteLabel: Boolean(limits.whiteLabel), useDraft: true, visualPreview: req.query.mode === 'visual'
+    allowWhiteLabel: Boolean(limits.whiteLabel), planFeatures: publicPlanFeatures(limits),
+    useDraft: true, visualPreview: req.query.mode === 'visual'
   });
   res.json({ invitation: await privateMedia.invitationView(draft, invitation, privateMedia.PRIVATE_SECONDS, !isOwner) });
 });
@@ -713,7 +728,7 @@ exports.publicBySlug = asyncHandler(async (req, res) => {
     }
   }
   const limits = getEffectivePlanLimits(invitation.owner, invitation.event);
-  const view = publicInvitation(invitation, { allowWhiteLabel: limits.whiteLabel });
+  const view = publicInvitation(invitation, { allowWhiteLabel: limits.whiteLabel, planFeatures: publicPlanFeatures(limits) });
   if (env.privateMediaEnabled) {
     res.set('Cache-Control', 'private, no-store');
     view.content = privateMedia.publicContent(view.content);
