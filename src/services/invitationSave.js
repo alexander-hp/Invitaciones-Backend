@@ -128,6 +128,7 @@ function routes(router, { Invitation, update, schema, protectPart = Part }) {
       return Object.hasOwn(current[section] || {}, field);
     }) });
     req.accessScreenChanged = Object.hasOwn(input.content, 'accessScreen');
+    req.brandingInherited = !Object.hasOwn(input.content, 'hideBranding');
     return update(req, res, next);
   };
   router.patch('/:id/draft', handler((req, res, next) => apply(req, res, next, req.body)));

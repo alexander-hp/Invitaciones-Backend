@@ -293,6 +293,32 @@ async function main() {
   assert.equal((await Payment.findById(checkout.payment._id)).status, 'paid');
   console.log('Server price, pending payment, amount validation and idempotent extension: OK');
 
+  const branded = await Event.create({ owner: owner.id, title: 'Branding', date: new Date(), type: 'boda',
+    mode: 'invitation', plan: 'essential', planExpiresAt: new Date(Date.now() + 86400000) });
+  const logo = 'https://example.test/logo.png';
+  const card = await Invitation.create({ owner: owner.id, event: branded.id, slug: 'branding-test',
+    content: { brandLogoUrl: logo, template: 'boda-cards-lateral' } });
+  const editBrand = async (content, status = 200) => request('/api/invitations/' + card.id + '/draft', 'PATCH',
+    { revision: (await Invitation.findById(card.id)).updatedAt.toISOString(), content, fields: {}, rsvpSettings: {}, clear: [] }, auth, status);
+  const publicBrand = async hidden => {
+    const { invitation } = await request('/api/invitations/public/' + card.slug);
+    assert.equal(invitation.content.hideBranding, hidden);
+    assert.equal(invitation.content.brandLogoUrl, logo);
+  };
+  await editBrand({ hideBranding: true }, 402);
+  await Event.updateOne({ _id: branded.id }, { $push: { addons: { packageKey: 'addon_white_label' } } });
+  await editBrand({ hideBranding: true });
+  await request('/api/invitations/' + card.id + '/publish', 'POST', { source: 'standard' }, auth);
+  await publicBrand(true);
+  await Event.updateOne({ _id: branded.id }, { $set: { addons: [] } });
+  await publicBrand(false);
+  await editBrand({ hideBranding: true }, 402);
+  await editBrand({ headline: 'New headline' });
+  const revised = await Invitation.findById(card.id);
+  assert.equal(revised.content.hideBranding, false);
+  assert.equal(revised.content.headline, 'New headline');
+  console.log('Branding add-on, publication and editing after revocation: OK');
+
   const standalone = await request('/api/payments/checkout', 'POST', { package: 'external_dashboard_12m' }, auth);
   const standaloneSession = sessions.get(standalone.sessionId);
   standaloneSession.payment_status = 'paid';
