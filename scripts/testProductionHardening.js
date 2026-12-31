@@ -34,6 +34,7 @@ S3Client.prototype.send = async function(command) {
   return {};
 };
 const sessions = new Map();
+const charges = new Map();
 const subscriptions = new Map();
 let checkoutPayload;
 let portalPayload;
@@ -48,6 +49,7 @@ const stripeModule = require.resolve('stripe');
 require('stripe');
 require.cache[stripeModule].exports = class {
   constructor() {
+    this.charges = { retrieve: async id => charges.get(id) };
     this.checkout = { sessions: {
       create: async (payload, options) => {
         if (checkoutIdempotency.has(options.idempotencyKey)) return checkoutIdempotency.get(options.idempotencyKey);
@@ -292,6 +294,116 @@ async function main() {
   assert.equal(updated.planExpiresAt.toISOString(), '2030-07-01T00:00:00.000Z');
   assert.equal((await Payment.findById(checkout.payment._id)).status, 'paid');
   console.log('Server price, pending payment, amount validation and idempotent extension: OK');
+
+  const branded = await Event.create({ owner: owner.id, title: 'Branding', date: new Date(), type: 'boda',
+    mode: 'invitation', plan: 'essential', planExpiresAt: new Date(Date.now() + 86400000) });
+  const logo = 'https://example.test/logo.png';
+  const card = await Invitation.create({ owner: owner.id, event: branded.id, slug: 'branding-test',
+    content: { brandLogoUrl: logo, template: 'boda-cards-lateral' } });
+  const editBrand = async (content, status = 200) => request('/api/invitations/' + card.id + '/draft', 'PATCH',
+    { revision: (await Invitation.findById(card.id)).updatedAt.toISOString(), content, fields: {}, rsvpSettings: {}, clear: [] }, auth, status);
+  const publicBrand = async hidden => {
+    const { invitation } = await request('/api/invitations/public/' + card.slug);
+    assert.equal(invitation.content.hideBranding, hidden);
+    assert.equal(invitation.content.brandLogoUrl, logo);
+  };
+  await editBrand({ hideBranding: true }, 402);
+  await Event.updateOne({ _id: branded.id }, { $push: { addons: { packageKey: 'addon_white_label' } } });
+  await editBrand({ hideBranding: true });
+  await request('/api/invitations/' + card.id + '/publish', 'POST', { source: 'standard' }, auth);
+  await publicBrand(true);
+  await Event.updateOne({ _id: branded.id }, { $set: { addons: [] } });
+  await publicBrand(false);
+  await editBrand({ hideBranding: true }, 402);
+  await editBrand({ headline: 'New headline' });
+  const revised = await Invitation.findById(card.id);
+  assert.equal(revised.content.hideBranding, false);
+  assert.equal(revised.content.headline, 'New headline');
+  console.log('Branding add-on, publication and editing after revocation: OK');
+
+  const previousMode = env.stripeMode;
+  env.stripeMode = 'test';
+  const extra = await request('/api/payments/checkout', 'POST', {package:'addon_white_label', event:branded.id}, auth);
+  const sandbox = sessions.get(extra.sessionId);
+  assert.deepEqual(checkoutPayload.payment_intent_data.metadata, sandbox.metadata);
+  Object.assign(sandbox, {livemode:false, payment_intent:'pi_test_brand', payment_status:'paid'});
+  const refund = {id:'re_test', charge:'ch_test_brand', payment_intent:sandbox.payment_intent,
+    currency:'mxn', amount:sandbox.amount_total, status:'pending'};
+  const charge = {id:refund.charge, payment_intent:sandbox.payment_intent, livemode:false,
+    metadata:sandbox.metadata, currency:'mxn', amount:sandbox.amount_total, status:'succeeded',
+    captured:true, paid:true, disputed:false, amount_refunded:0, refunded:false,
+    refunds:{has_more:false,data:[refund]}};
+  charges.set(charge.id,charge);
+  const deliver = (type, object, status=200, livemode=false) => request('/webhook','POST',
+    {type,id:'evt_'+type,livemode,data:{object}},null,status,{'stripe-signature':'test-valid'});
+  const paymentRow = () => Payment.findById(extra.payment._id).select('+stripePaymentIntentId');
+  await deliver('refund.created',refund,400,true);
+  await deliver('refund.created',refund,503);
+  await deliver('checkout.session.completed',sandbox);
+  assert.equal((await paymentRow()).stripePaymentIntentId,sandbox.payment_intent);
+  await deliver('refund.created',refund);
+  assert.equal((await paymentRow()).reconciliation.state,'pending');
+  refund.status='succeeded';
+  charge.amount_refunded=charge.amount;
+  charge.refunded=true;
+  charge.refunds.has_more=true;
+  await deliver('refund.updated',refund);
+  assert.equal((await paymentRow()).status,'paid');
+  charge.refunds.has_more=false;
+  const otherPayment = new mongoose.Types.ObjectId();
+  await Event.updateOne({_id:branded.id},{$push:{addons:{packageKey:'addon_white_label',paymentId:otherPayment}}});
+  await deliver('charge.refunded',charge);
+  await deliver('refund.updated',refund);
+  await deliver('checkout.session.completed',sandbox);
+  const finalPayment = await paymentRow();
+  assert.equal(finalPayment.status,'refunded');
+  assert.equal(finalPayment.reconciliation.state,'reconciled');
+  assert.deepEqual((await Event.findById(branded.id)).addons.map(row=>String(row.paymentId)),[String(otherPayment)]);
+  // Start a fresh Checkout with no other white-label entitlement. Read the same
+  // status and published invitation as the shop and the public templates.
+  await Event.updateOne({_id:branded.id}, {$pull:{addons:{paymentId:otherPayment}}});
+  await request('/api/invitations/' + card.id + '/publish', 'POST', { source: 'standard' }, auth);
+  await publicBrand(false);
+  const purchase = await request('/api/payments/checkout', 'POST', {package:'addon_white_label', event:branded.id}, auth);
+  const paid = Object.assign(sessions.get(purchase.sessionId), {
+    livemode:false, payment_intent:'pi_test_joint', payment_status:'paid'
+  });
+  await deliver('checkout.session.completed', paid);
+  await editBrand({ hideBranding:true });
+  await request('/api/invitations/' + card.id + '/publish', 'POST', { source:'standard' }, auth);
+  await publicBrand(true);
+  const part = { ...refund, id:'re_joint_1', charge:'ch_test_joint', payment_intent:paid.payment_intent,
+    amount:Math.floor(paid.amount_total / 2) };
+  const snapshot = { ...charge, id:part.charge, payment_intent:paid.payment_intent, metadata:paid.metadata,
+    amount:paid.amount_total, amount_refunded:part.amount, refunded:false, refunds:{has_more:false,data:[part]} };
+  charges.set(snapshot.id,snapshot);
+  const checkPurchase = async (active, state, amount) => {
+    const status = await request('/api/payments/status?eventId=' + branded.id, 'GET', null, auth);
+    const row = status.payments.find(p => p._id === purchase.payment._id);
+    assert.equal(status.eventPlan, 'essential');
+    assert.equal(status.eventPlanDefinition.limits.whiteLabel, active);
+    assert.equal(row.status, active ? 'paid' : 'refunded');
+    assert.equal(row.reconciliation.state, state);
+    assert.equal(row.reconciliation.refundedAmount, amount);
+    await publicBrand(active);
+  };
+  await deliver('refund.created',part);
+  await deliver('refund.updated',part);
+  await checkPurchase(true, 'partial_review', part.amount);
+  const balance = {...part, id:'re_joint_2', amount:paid.amount_total - part.amount};
+  snapshot.refunds.data.push(balance);
+  snapshot.amount_refunded = paid.amount_total;
+  snapshot.refunded = true;
+  await deliver('charge.refunded',snapshot);
+  await deliver('checkout.session.completed',paid);
+  await checkPurchase(false, 'reconciled', paid.amount_total);
+  await editBrand({ headline:'After the full refund' });
+  await request('/api/invitations/' + card.id + '/publish', 'POST', {source:'standard'}, auth);
+  await publicBrand(false);
+  assert.equal((await Invitation.findById(card.id)).content.headline,'After the full refund');
+  console.log('Joint checkout, partial then full refund, brand, logo and republication: OK');
+  env.stripeMode = previousMode;
+  console.log('Test refunds, early delivery, mode isolation, incomplete evidence and independent add-ons: OK');
 
   const standalone = await request('/api/payments/checkout', 'POST', { package: 'external_dashboard_12m' }, auth);
   const standaloneSession = sessions.get(standalone.sessionId);

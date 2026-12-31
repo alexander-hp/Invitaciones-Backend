@@ -399,7 +399,7 @@ async function assertInvitationPlanLimits(user, event, payload) {
     throw error;
   }
   if (payload.content?.hideBranding && !limits.whiteLabel) {
-    const error = new Error('Ocultar la marca Velisse está incluido desde el plan Signature');
+    const error = new Error('Para ocultar la firma de Velisse necesitas el extra de Essential o un plan que lo incluya.');
     error.statusCode = 402;
     throw error;
   }
@@ -514,7 +514,15 @@ exports.update = asyncHandler(async (req, res) => {
     error.statusCode = 404;
     throw error;
   }
-  const event = await Event.findOne({ _id: currentInvitation.event, owner: req.user._id }).select('_id plan planExpiresAt date time createdAt');
+  // Draft saves must evaluate the same event entitlements as preview and publication.
+  const event = await Event.findOne({ _id: currentInvitation.event, owner: req.user._id })
+    .select('_id date time plan mode status createdAt planActivatedAt planExpiresAt plannerCovered addons');
+  // A revoked extra can leave the old flag in a merged draft. Only clear it on
+  // unrelated edits. Explicit requests are still checked by the plan validator.
+  if (req.brandingInherited && req.validated.body.content?.hideBranding &&
+      !getEffectivePlanLimits(req.user, event).whiteLabel) {
+    req.validated.body.content.hideBranding = false;
+  }
   await assertInvitationPlanLimits(req.user, event, req.validated.body);
   if (req.validated.body.slug && req.validated.body.slug !== currentInvitation.slug) {
     const limits = getEffectivePlanLimits(req.user, event);
