@@ -52,6 +52,35 @@ function withTexts(content, drafts, preview = false) {
   return content;
 }
 
+// A checkpoint can predate the first inline edit, when the template's DOM key
+// is still unknown. Keep the original form values private until a slot is linked.
+function textVersion(content, time, label, entries) {
+  const known = new Set(entries.map(([key]) => binding(key)));
+  const unbound = {};
+  for (const field of sharedFields) {
+    if (known.has(field)) continue;
+    const value = content?.[field] ?? (field === 'storyBody' ? content?.message : '') ?? '';
+    if (typeof value === 'string' && value.length <= 4000) unbound[field] = value;
+  }
+  return { time, label, entries, unbound };
+}
+
+function bindVersion(version, before) {
+  if (!version.unbound || !before.length) return version;
+  const unbound = { ...version.unbound };
+  const entries = [...version.entries];
+  for (const [key] of before) {
+    const field = binding(key);
+    if (!field || !Object.hasOwn(unbound, field)) continue;
+    entries.push([key, unbound[field]]);
+    delete unbound[field];
+  }
+  if (entries.length > 250 || Buffer.byteLength(JSON.stringify(entries)) > 64000) {
+    fail(413, 'No hay espacio para guardar una versión recuperable.');
+  }
+  return { ...version, entries, unbound };
+}
+
 function nextHistory(current, input, now, before = []) {
   const {template, entries, checkpoint, label} = input;
   if (new Set(entries.map(([key]) => key)).size !== entries.length) fail(400, 'Texto repetido.');
@@ -59,7 +88,7 @@ function nextHistory(current, input, now, before = []) {
   const drafts = current.textDrafts || [];
   const item = drafts.find(d => d.template === template);
   const previous = item ? linkedEntries(item,current.content) : [];
-  const versions = [...(item?.versions || [])];
+  const versions = (item?.versions || []).map(version => bindVersion(version, before));
   const changed = JSON.stringify(previous) !== JSON.stringify(entries);
   if (changed && !drafts.some(d => d.template === template) && drafts.length >= 12) {
     fail(409, 'Alcanzaste el límite de diseños con textos guardados.');
@@ -69,9 +98,9 @@ function nextHistory(current, input, now, before = []) {
   const stamp = now.toISOString();
   const automatic = changed && (!item || now - Date.parse(item.lastCheckpoint) >= 300000);
   if (automatic || (checkpoint && changed)) {
-    versions.unshift({ time: stamp, label: checkpoint && item ? 'Borrador anterior' : 'Antes de editar', entries: [...previous,...before] });
+    versions.unshift(textVersion(current.content, stamp, checkpoint && item ? 'Borrador anterior' : 'Antes de editar', [...previous,...before]));
   }
-  if (checkpoint) versions.unshift({ time: stamp, label: label || 'Versión guardada', entries });
+  if (checkpoint) versions.unshift(textVersion(current.content, stamp, label || 'Versión guardada', entries));
   const draft = { template, entries, linked:item?.linked || [], versions: versions.slice(0, 12),
     lastCheckpoint: checkpoint || automatic ? stamp : item?.lastCheckpoint };
   const result = [draft, ...drafts.filter(d => d.template !== template)];
@@ -94,7 +123,8 @@ function routes(router, Invitation) {
   const respond = (res, doc, tpl, shared = {}) => {
     const item = doc.textDrafts?.find(d => d.template === tpl);
     res.set('Cache-Control', 'private, no-store');
-    res.json({ template: tpl, revision: doc.updatedAt, entries: item ? linkedEntries(item,doc.content) : [], versions: item?.versions || [], shared });
+    const versions = (item?.versions || []).map(({ time, label, entries }) => ({ time, label, entries }));
+    res.json({ template: tpl, revision: doc.updatedAt, entries: item ? linkedEntries(item,doc.content) : [], versions, shared });
   };
   router.get('/:id/text-drafts/:template', asyncHandler(async (req,res) => {
     const current = await read(req);

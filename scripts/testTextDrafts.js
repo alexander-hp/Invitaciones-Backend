@@ -86,6 +86,31 @@ async function run(){
     const empty=await send({...edit,revision:synced.revision,entries:[[title,''],[key,'Leyenda']]});
     assert.equal(empty.shared.headline,'');
     assert.equal(model.content.headline,'');
+    for (const slot of ['sec:hero/div.eleganza-hero-content__h1__eleganza-hero-title__1',
+      'div.bcl-card-scroll-wrap/div.bcl-card-content.center-content__h1__bcl-title-hero__1']) {
+      model.textDrafts=[];
+      model.content.headline='Título inicial';
+      model.content.storyBody='No tocar';
+      const base=await send({template,revision:model.updatedAt,entries:[],checkpoint:true,label:'Base'});
+      assert.deepEqual(base.entries,[]);
+      assert.deepEqual(base.versions[0].entries,[]);
+      // A form edit can precede the first inline edit. Each version owns its value.
+      model.content.headline='Desde Datos';
+      const middle=await send({template,revision:base.revision,entries:[],checkpoint:true,label:'Intermedia'});
+      const changed=await send({template,revision:middle.revision,entries:[[slot,'Edición directa']]});
+      const initialVersion=changed.versions.find(v=>v.label==='Base');
+      assert.deepEqual(initialVersion.entries,[[slot,'Título inicial']]);
+      assert.deepEqual(changed.versions.find(v=>v.label==='Intermedia').entries,[[slot,'Desde Datos']]);
+      assert.deepEqual(Object.keys(initialVersion).sort(),['entries','label','time']);
+      model.content.storyBody='Otra historia';
+      const back=await send({template,revision:changed.revision,entries:initialVersion.entries,checkpoint:true});
+      assert.equal(back.shared.headline,'Título inicial');
+      assert.equal(model.content.headline,'Título inicial');
+      assert.equal(model.content.storyBody,'Otra historia');
+      assert.equal(model.publishedContent.headline,'Original');
+      assert.deepEqual((await send()).entries,[[slot,'Título inicial']]);
+    }
+    console.log('PASS initial text versions before the first inline edit on Eleganza and Cards');
     console.log('PASS text drafts: owner, schema, stale/racing writes, history, reload, restore, public isolation');
   } finally { server.close(); }
 }
